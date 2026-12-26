@@ -39,6 +39,16 @@ class DeepGrooveTests(unittest.TestCase):
                     reread = cq.importers.importStep(str(path))
                     self.assertEqual(len(reread.solids().vals()), 13)
 
+    def test_uncaged_balls_must_fit_axially(self):
+        data = deep_request()
+        data["parameters"]["width_mm"] = 5
+        with self.assertRaises(ContractError) as ctx:
+            build_deep_groove(parse_request(data))
+        self.assertEqual(ctx.exception.error_code, "PARAMETER_INVALID")
+        self.assertEqual(ctx.exception.field_path, "/parameters/width_mm")
+        data["parameters"]["width_mm"] = data["parameters"]["ball_d_mm"]
+        build_deep_groove(parse_request(data))
+
     def test_overlapping_balls_and_bad_curvature_rejected(self):
         data = deep_request()
         data["parameters"]["ball_count"] = 30

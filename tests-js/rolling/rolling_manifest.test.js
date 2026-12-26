@@ -107,6 +107,21 @@ test('unsupported and incomplete cages fail rather than silently changing geomet
  assert.equal(requestFromFields(values(cylindrical),null,cylindrical).cage,undefined);
 });
 
+test('deep groove width and rivet retention use the same dimensions as the CAD builder',()=>{
+ const cage={kind:'stamping_double_half',...Object.fromEntries(
+   cageForms.stamping_double_half.fields.map(([k,,v])=>[k,String(v)]))};
+ const check=(b,clearance)=>geometryIssues(requestFromFields({...values(deep),width_mm:b},
+   {...cage,rivet_hole_clearance_mm:clearance},deep));
+ assert.deepEqual(check('15','.05'),[]);
+ for(const clearance of ['.3','.5']){
+  const [issue]=check('15',clearance);
+  assert.equal(issue.fieldPath,'/cage/rivet_hole_clearance_mm');
+  assert.ok(issue.related.includes('/cage/rivet_head_d_mm'));
+ }
+ const tooNarrow=requestFromFields({...values(deep),width_mm:'5'},null,deep);
+ assert.equal(geometryIssues(tooNarrow)[0].fieldPath,'/parameters/width_mm');
+});
+
 test('Z rotation is preserved for STL instances and legacy manifest defaults to zero',()=>{
  const legacy=def();
  assert.ok(buildAssemblyIndex(legacy).every(p=>p.rotation_about_z_deg===0));

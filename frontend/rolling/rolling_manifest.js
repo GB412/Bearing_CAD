@@ -147,6 +147,8 @@ export function geometryIssues(request){
  if(!(d<P&&P<D))
   add('/parameters/pitch_d_mm','节圆直径必须介于内径和外径之间。',['/parameters/bore_d_mm','/parameters/outside_d_mm']);
  if(kind==='rolling.deep_groove_ball'){
+  if(B<p.ball_d_mm)
+   add('/parameters/width_mm','轴承宽度不能小于钢球直径。',['/parameters/ball_d_mm']);
   if(!(d<p.inner_shoulder_d_mm&&p.inner_shoulder_d_mm<P&&
        P<p.outer_shoulder_d_mm&&p.outer_shoulder_d_mm<D))
    add('/parameters/bore_d_mm','内径、内圈肩部、节圆、外圈肩部和外径必须依次增大。',['/parameters/inner_shoulder_d_mm','/parameters/pitch_d_mm','/parameters/outer_shoulder_d_mm']);
@@ -161,6 +163,12 @@ export function geometryIssues(request){
    add('/parameters/bore_d_mm','内径、内挡边顶径、节圆、外挡边顶径和外径必须依次增大。',['/parameters/inner_rib_tip_d_mm','/parameters/pitch_d_mm','/parameters/outer_rib_tip_d_mm']);
  }
  if(c){
+  if(c.kind==='stamping_double_half'){
+   const hole=c.rivet_shaft_d_mm+2*c.rivet_hole_clearance_mm;
+   if(c.rivet_head_d_mm<=hole)
+    add('/cage/rivet_hole_clearance_mm','铆钉头直径须大于孔径 '+Number(hole.toPrecision(10))+' mm。请减小孔净距或增大铆钉头直径。',
+        ['/cage/rivet_head_d_mm','/cage/rivet_shaft_d_mm']);
+  }
   if(kind==='rolling.deep_groove_ball'&&c.kind==='simplified_annular'&&
      !(p.inner_shoulder_d_mm<c.inner_d_mm&&c.inner_d_mm<c.outside_d_mm&&c.outside_d_mm<p.outer_shoulder_d_mm))
    add('/cage/inner_d_mm','保持架与套圈尺寸冲突。保持架内径须大于内圈肩径 '+p.inner_shoulder_d_mm+

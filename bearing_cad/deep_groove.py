@@ -33,6 +33,9 @@ def build_deep_groove(request: BearingRequest) -> AssemblyModel:
 
     if not (d < inner_shoulder < pitch < outer_shoulder < D):
         raise ContractError("PARAMETER_INVALID", "/parameters", "Expected d < inner shoulder < pitch < outer shoulder < D")
+    if B < ball_d:
+        raise ContractError("PARAMETER_INVALID", "/parameters/width_mm",
+                            "Bearing width must accommodate the ball diameter")
     if inner_groove <= ball_d / 2 or outer_groove <= ball_d / 2:
         raise ContractError("PARAMETER_INVALID", "/parameters", "Groove curvature must exceed ball radius")
     if not (pitch - 2 * inner_groove < inner_shoulder < pitch - ball_d + 2 * inner_groove):
