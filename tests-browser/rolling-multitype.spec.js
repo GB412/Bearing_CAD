@@ -53,6 +53,14 @@ test('one workbench drives cylindrical NUP and angular contact without stale res
  await page.locator('#generate').click();
  await expect.poll(()=>page.evaluate(()=>window.rollingViewerSnapshot().instances.length)).toBe(15);
  expect(requests.at(-1).cage.kind).toBe('cylindrical_window');
+ // Release rollers radially through their windows before moving the cage.
+ await page.locator('#explode').fill('50');
+ const opening=await page.evaluate(()=>window.rollingViewerSnapshot().instances);
+ expect(opening.find(p=>p.id==='roller_0').position[0]).toBeGreaterThan(27);
+ expect(opening.find(p=>p.id==='cage').position[2]).toBe(0);
+ await page.locator('#explode').fill('100');
+ const separated=await page.evaluate(()=>window.rollingViewerSnapshot().instances);
+ expect(separated.find(p=>p.id==='cage').position[2]).toBeGreaterThan(0);
  await page.locator('#bearingType').selectOption('rolling.angular_contact_ball');
  await expect.poll(()=>page.evaluate(()=>window.rollingViewerSnapshot().instances.length)).toBe(0);
  await expect(page.locator('#param-contact_angle_deg')).toHaveValue('25');

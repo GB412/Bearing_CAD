@@ -164,18 +164,48 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
   font-size: 11px; line-height: 1.6; white-space: pre-wrap;
 }
 .notice.error { background: #fdf5f2; border-color: #f1d9d0; color: #985a46; }
-.viewer-head { padding: 17px 20px; }
-.tag { font-size: 10px; letter-spacing: .06em; color: #778791; white-space: nowrap; }
+.viewer-head, .viewer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.view-switch {
+  display: flex; gap: 2px; padding: 3px;
+  background: #eef3f5; border: 1px solid #dce5e8; border-radius: 9px;
+}
+.view-switch button {
+  border: 0; font-size: 12px; font-weight: 550; padding: 6px 11px;
+  color: #546975; background: transparent; border-radius: 6px;
+}
+.view-switch button:hover { color: var(--accent-hover); background: #fff9; }
+.view-switch button[aria-pressed=true] {
+  background: var(--surface); color: var(--accent-hover); box-shadow: 0 1px 4px #26495521;
+}
+#modelExpand { display: inline-flex; align-items: center; gap: 6px; padding: 9px 11px; }
+#modelViewer.is-expanded {
+  position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column;
+  background: var(--surface); overflow: auto;
+}
+body.model-expanded { overflow: hidden; }
+#modelViewer.is-expanded #viewport { height: auto; min-height: 180px; flex: 1; }
+#modelViewer.is-expanded canvas { position: absolute; inset: 0; height: 100%; }
+.view-directions {
+  position: absolute; left: 17px; top: 16px; background: #f4f8fadb; border-color: #cfdbdf;
+}
+#modelAxes { position: absolute; bottom: 9px; right: 11px; width: 80px; pointer-events: none; }
+#modelAxes line { stroke-width: 1.9; stroke-linecap: round; }
+#modelAxes text { font-size: 11px; stroke-width: .6; fill: currentColor; text-anchor: middle; dominant-baseline: middle; }
 .stage {
   position: relative;
   min-height: 510px;
   background-color: #f0f3f4;
-  background-image: linear-gradient(to right, rgba(111,139,153,.075) 1px, transparent 1px),
-                    linear-gradient(to bottom, rgba(111,139,153,.075) 1px, transparent 1px);
-  background-size: 32px 32px;
+  background-image: radial-gradient(ellipse at 50% 42%, #ffffffed 5%, #ffffff45 60%, #bdccd54a),
+                    linear-gradient(to right, #7996a719 1px, transparent 1px),
+                    linear-gradient(to bottom, #7996a719 1px, transparent 1px);
+  background-size: cover, 34px 34px, 34px 34px;
   overflow: hidden;
 }
-.stage canvas { display: block; width: 100%; height: 510px; }
+.stage canvas {
+  display: block; width: 100%; height: 510px; cursor: grab;
+  filter: drop-shadow(0 12px 12px #1e394125);
+}
+.stage canvas:active { cursor: grabbing; }
 .stage-overlay {
   position: absolute; inset: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -188,13 +218,13 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
   position: absolute;
   bottom: 16px; left: 17px; right: 17px;
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 15px;
-  width: fit-content; max-width: calc(100% - 34px);
+  width: fit-content; max-width: calc(100% - 112px);
   padding: 9px 12px;
   background: rgba(255,255,255,.94);
   border: 1px solid #dfe7ea;
   border-radius: 9px;
   color: #697c87;
-  font-size: 10px;
+  font-size: 11px;
   pointer-events: none;
 }
 .legend-item { display: inline-flex; align-items: center; gap: 6px; }
@@ -215,6 +245,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 }
 .toolbar label { display: flex; align-items: center; gap: 7px; }
 .toolbar input[type="range"] { width: 116px; accent-color: var(--accent); }
+#explodeValue { min-width: 4ch; color: var(--accent); font-variant-numeric: tabular-nums; }
 .toolbar .secondary { margin-left: auto; padding: 8px 12px; }
 .lower { display: grid; grid-template-columns: 1.12fr 1fr; gap: 14px; padding: 15px; background: #fafbfc; }
 .pane { background: #fff; min-width: 0; }
@@ -269,7 +300,11 @@ footer a:hover { text-decoration: underline; }
   .stage { min-height: 390px; }
   .stage canvas { height: 390px; }
   .lower { grid-template-columns: 1fr; }
-  .material-legend { font-size: 9px; gap: 7px 10px; }
+  .material-legend { font-size: 10px; gap: 5px 9px; bottom: 8px; left: 8px; padding: 6px 8px; }
+  #modelAxes { width: 62px; right: 6px; bottom: 4px; }
+  .view-directions { left: 8px; top: 8px; }
+  .toolbar { gap: 10px 13px; padding-inline: 12px; }
+  .toolbar input[type="range"] { width: min(22vw, 110px); }
   footer { flex-direction: column; gap: 6px; }
 }
 @media (max-width: 400px) {
@@ -389,7 +424,7 @@ footer a:hover { text-decoration: underline; }
   width: 100%;
 }
 #modelWorkspace .viewer-head {
-  padding: 17px 20px;
+  padding: 13px 17px;
 }
 #drawingWorkspace {
   padding-bottom: 15px;
@@ -1008,8 +1043,8 @@ body[data-cad-view="2d"] #parameters { grid-template-columns: repeat(2,minmax(0,
     height: clamp(480px, calc(100dvh - 285px), 960px);
   }
   #viewport {
-    height: clamp(480px, calc(100dvh - 255px), 900px);
-    min-height: 480px;
+    height: clamp(380px, calc(100dvh - 344px), 900px);
+    min-height: 380px;
   }
   #viewport canvas { height: 100%; }
 }

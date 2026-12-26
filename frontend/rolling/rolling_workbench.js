@@ -1,5 +1,4 @@
-import * as THREE from 'three';
-import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {createRollingViewer} from './rolling_viewer.js';
 import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import './rolling_workbench.css';
 import {initDrawingWorkbench} from './rolling_drawing.js';
@@ -112,105 +111,36 @@ const OPTIMIZERS={
 };
 const ACB_MODEL=/^7[023][0-9]{2,3}$/;
 const ACB_WEIGHTS=['acbSpinWeight','acbAxialStiffnessWeight','acbDynamicLoadWeight'];
-const scene=new THREE.Scene();scene.background=null;
-const camera=new THREE.PerspectiveCamera(36,1,.1,5000);
-const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
-renderer.setClearColor(0xffffff,0);
-renderer.outputColorSpace=THREE.SRGBColorSpace;
-renderer.toneMapping=THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure=1.18;
-renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
-renderer.localClippingEnabled=true;$('viewport').prepend(renderer.domElement);
-const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;
-scene.add(new THREE.HemisphereLight('#ffffff','#aabcc5',1.65));
-const key=new THREE.DirectionalLight('#ffffff',2.1);key.position.set(2,4,6);scene.add(key);
-const fill=new THREE.DirectionalLight('#cad8df',0.9);fill.position.set(-5,-2,-3);scene.add(fill);
-const rim=new THREE.DirectionalLight('#ffffff',0.55);rim.position.set(0,-5,4);scene.add(rim);
-const clipPlane=new THREE.Plane(new THREE.Vector3(1,0,0),0);
-// Materials, legend and part tree share the same palette in CSS.
-const partColorVars={
- inner_ring:'--part-inner',outer_ring:'--part-outer',
- rolling_element:'--part-rolling',cage:'--part-cage',
- cage_upper:'--part-cage-upper',cage_lower:'--part-cage-lower',
- loose_rib:'--part-rib',rivet:'--part-rivet'
-};
+const viewer=createRollingViewer();
 const partLabels={
  inner_ring:'内圈',outer_ring:'外圈',cage:'保持架',
  cage_upper:'上半笼',cage_lower:'下半笼',loose_rib:'活动挡圈'
 };
-function partColor(partId,role){
- const variable=partColorVars[partId]||partColorVars[role]||'--part-default';
- return getComputedStyle(document.documentElement).getPropertyValue(variable).trim();
-}
 function partLabel(part){
- const id=part.userData.partId;
+ const id=part.id;
  if(partLabels[id])return partLabels[id];
- const match=/^(ball|roller|rivet)_(\d+)$/.exec(part.name);
+ const match=/^(ball|roller|rivet)_(\d+)$/.exec(part.mesh.name);
  if(match)return ({ball:'钢球',roller:'滚子',rivet:'铆钉'}[match[1]])+' '+String(Number(match[2])).padStart(2,'0');
- return ({ball:'钢球',roller:'滚子',rivet:'铆钉'}[id])||part.name;
+ return ({ball:'钢球',roller:'滚子',rivet:'铆钉'}[id])||part.mesh.name;
 }
-const loader=new STLLoader();const entries=[];
+const loader=new STLLoader();
 function status(msg,error=false){$('status').textContent=msg;$('status').classList.toggle('error',error);}
 function dispose() {
- for(const object of entries){scene.remove(object);object.geometry.dispose();object.material.dispose();}
- entries.length=0;active=null;$('parts').replaceChildren();$('downloads').replaceChildren();
+ viewer.clear();active=null;$('parts').replaceChildren();$('downloads').replaceChildren();
  $('partCount').textContent='0 个实例';$('quality').textContent='未验证';$('provenance').textContent='正式工程设计和轴承制造校核需进一步审核。';
  $('modelLabel').textContent='尚未生成模型';$('emptyStage').hidden=false;
 }
-function resetCamera(){
- const bounds=new THREE.Box3();
- for(const part of entries){part.updateMatrixWorld(true);bounds.expandByObject(part);}
- const center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3());
- const size=bounds.isEmpty()?90:Math.max(bounds.getSize(new THREE.Vector3()).length(),10);
- controls.target.copy(center);camera.position.copy(center).add(new THREE.Vector3(size*.9,size*.65,size*.85));
- camera.near=Math.max(.01,size/500);camera.far=size*35;camera.updateProjectionMatrix();controls.update();
-}
-function resize(){
- const viewport=$('viewport');
- const width=viewport.clientWidth;
- const height=viewport.clientHeight;
- // The 3D panel is intentionally hidden while the 2D drawing workspace is active.
- // Keep the last valid camera dimensions until the model tab becomes visible again.
- if(width<=0||height<=0)return;
- renderer.setSize(width,height,false);
- camera.aspect=width/height;
- camera.updateProjectionMatrix();
-}
-new ResizeObserver(resize).observe($('viewport'));
-window.addEventListener('resize',resize);
-resize();
-renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
-function applyVisualOptions(){
- const opacity=$('transparent').checked?0.43:1;
- const explode=Number($('explode').value)/100;
- for(const object of entries){
-  object.material.opacity=opacity;object.material.transparent=opacity<1;
-  object.material.depthWrite=opacity===1;
-  object.material.clippingPlanes=$('cutaway').checked?[clipPlane]:[];
-  object.position.copy(object.userData.base);
-  const part=object.userData.partId;
-  const direction=object.userData.role==='outer_ring'?1
-    :object.userData.role==='inner_ring'?-1
-    :part==='cage_lower'?-1.1
-    :part==='cage_upper'?1.1
-    :part==='rivet'?0
-    :object.userData.role==='cage'?0.5
-    :object.userData.role==='loose_rib'?1.7:0;
-  object.position.z+=explode*15*direction;
-  if(object.userData.role==='rolling_element'||part==='rivet')object.position.addScaledVector(object.userData.radial,explode*10);
- }
-}
 function presentTree(){
- $('parts').replaceChildren();$('partCount').textContent=entries.length+' 个实例';
- for(const part of entries){
+ $('parts').replaceChildren();$('partCount').textContent=viewer.items.length+' 个实例';
+ for(const part of viewer.items){
   const label=document.createElement('label');label.className='partrow';
-  const check=document.createElement('input');check.type='checkbox';check.checked=true;check.setAttribute('aria-label','显示 '+part.name);
-  check.addEventListener('change',()=>{part.visible=check.checked;});
+  const check=document.createElement('input');check.type='checkbox';check.checked=true;check.setAttribute('aria-label','显示 '+part.mesh.name);
+  check.addEventListener('change',()=>{part.shown=check.checked;viewer.updateVisibility(part);});
   const color=document.createElement('span');
-  color.className='swatch';color.style.backgroundColor=part.userData.partColor;
+  color.className='swatch';color.style.backgroundColor=part.color;part.swatch=color;
   color.setAttribute('aria-hidden','true');
   const name=document.createElement('span');name.className='part-name';name.textContent=partLabel(part);
-  const code=document.createElement('small');code.className='part-code';code.textContent=part.name;
+  const code=document.createElement('small');code.className='part-code';code.textContent=part.mesh.name;
   label.append(check,color,name,code);$('parts').append(label);
  }
 }
@@ -725,7 +655,7 @@ async function applyRoBASStamping(){
   if(requestToken===token)status('RoBAS 冲压保持架预填失败：'+error.message,true);
  }finally{updateStampingActions();}
 }
-async function loadArtifacts(result, sequence){
+async function loadArtifacts(result, sequence, parameters){
  const {manifest,file_urls}=validateArtifact(result);
  const instances=buildAssemblyIndex(manifest);
  const templates=new Map();
@@ -741,22 +671,7 @@ async function loadArtifacts(result, sequence){
   if(sequence!==token)throw Error('请求已失效');
  }
  dispose();
- for(const instance of instances){
-  const g=templates.get(instance.part_id).clone();g.computeVertexNormals();
-  const color=partColor(instance.part_id,instance.role);
-  const material=new THREE.MeshStandardMaterial({
-   color,metalness:.34,roughness:.42,side:THREE.DoubleSide
-  });
-  const mesh=new THREE.Mesh(g,material);mesh.name=instance.id;mesh.userData.role=instance.role;
-  mesh.userData.partId=instance.part_id;mesh.userData.partColor=color;
-  mesh.userData.base=new THREE.Vector3(...instance.translation_mm);
-  // Keep exactly the same Z-axis instance rotation as the STEP assembly.
-  mesh.rotation.z=THREE.MathUtils.degToRad(instance.rotation_about_z_deg);
-  mesh.userData.radial=new THREE.Vector3(instance.translation_mm[0],instance.translation_mm[1],0).normalize();
-  mesh.position.copy(mesh.userData.base);
-  entries.push(mesh);scene.add(mesh);
- }
- for(const geometry of templates.values())geometry.dispose();
+ viewer.load(instances,templates,parameters);
  active={manifest,instances};$('emptyStage').hidden=true;$('quality').textContent='CAD 几何已检查';
  $('modelLabel').textContent='零件原型 '+manifest.parts.length+' · 装配实例 '+instances.length+' · 轴向 Z · 单位 mm';
  const sourceHash=appliedSizingEvidence?.source_files?.['BallDB.csv'];
@@ -775,8 +690,7 @@ async function loadArtifacts(result, sequence){
   const link=document.createElement('a');link.textContent=name;link.href=url;link.download=name;
   $('downloads').append(link);
  }
- presentTree();$('cutaway').checked=false;$('transparent').checked=false;$('explode').value='0';
- applyVisualOptions();resetCamera();status('CAD 模型已加载：'+instances.length+' 个独立装配实例');
+ presentTree();status('CAD 模型已加载：'+instances.length+' 个独立装配实例');
 }
 async function generate(){
  if(!canGenerate())return;
@@ -801,7 +715,7 @@ async function generate(){
   const result=await fetch(reply.manifest_url,{signal:controller.signal});
   if(!result.ok)throw Error('成果清单无法读取');
   const payload=await result.json();if(version!==token)return;
-  await loadArtifacts(payload,version);
+  await loadArtifacts(payload,version,data.parameters);
   if(version!==token)return;
   const snapshotUrl=payload.file_urls['design_snapshot.json'];
   if(/^[a-f0-9]{32}$/.test(reply.job_id??'')&&payload.job_id===reply.job_id&&
@@ -894,8 +808,6 @@ $('cageKind').addEventListener('change',()=>{
 });
 $('bearingType').addEventListener('change',configureForm);
 showDraftIssues();
-for(const id of ['cutaway','transparent','explode'])$(id).addEventListener('input',applyVisualOptions);
-$('viewReset').addEventListener('click',()=>{resetCamera();controls.reset();resetCamera();});
 (async()=>{try{
  const response=await fetch('/api/v2/cad/status');
  const data=await response.json();
@@ -915,4 +827,4 @@ $('viewReset').addEventListener('click',()=>{resetCamera();controls.reset();rese
  }
  $('generate').disabled=!canGenerate();
 })();
-window.rollingViewerSnapshot=()=>({instances:entries.map(p=>({id:p.name,role:p.userData.role,visible:p.visible,position:p.position.toArray(),triangles:p.geometry.attributes.position.count/3,opacity:p.material.opacity,rotationZDeg:THREE.MathUtils.radToDeg(p.rotation.z),color:p.userData.partColor})),requestHash:active?.manifest.request_hash??null});
+window.rollingViewerSnapshot=()=>({...viewer.snapshot(),requestHash:active?.manifest.request_hash??null});

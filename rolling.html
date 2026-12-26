@@ -225,11 +225,31 @@
       </div>
 
       <section id="modelWorkspace" class="workspace-view" role="tabpanel" aria-labelledby="workspace3dTab">
+        <div id="modelViewer">
         <div class="viewer-head">
           <div><h2>三维装配预览</h2><p id="modelLabel">尚未生成模型</p></div>
-          <span class="tag">OCCT / B-REP</span>
+          <div class="viewer-actions">
+            <div class="view-switch" role="group" aria-label="零件外观">
+              <button type="button" data-finish="metal" aria-pressed="true">金属质感</button>
+              <button type="button" data-finish="color" aria-pressed="false">工程分色</button>
+            </div>
+            <button id="modelExpand" type="button" class="secondary" aria-expanded="false" aria-controls="modelViewer">
+              <svg viewBox="0 0 20 20" width="15" height="15" stroke="currentColor" fill="none" stroke-width="1.6" aria-hidden="true"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg>
+              <span>展开</span>
+            </button>
+          </div>
         </div>
         <div class="stage" id="viewport">
+          <div class="view-switch view-directions" role="group" aria-label="标准视角" hidden>
+            <button type="button" data-view="iso" aria-pressed="true">立体</button>
+            <button type="button" data-view="front" aria-pressed="false">正视</button>
+            <button type="button" data-view="side" aria-pressed="false">侧视</button>
+          </div>
+          <svg id="modelAxes" viewBox="-42 -42 84 84" aria-hidden="true" hidden>
+            <g stroke="#ba6654"><line/><text>X</text></g>
+            <g stroke="#24846e"><line/><text>Y</text></g>
+            <g stroke="#477cb0"><line/><text>Z</text></g>
+          </svg>
           <div class="stage-overlay" id="emptyStage">
             <svg class="empty-bearing" viewBox="0 0 120 120" fill="none" aria-hidden="true">
               <circle cx="60" cy="60" r="51" stroke="currentColor" stroke-width="2"/>
@@ -246,7 +266,7 @@
             模型将在此显示
             <span>选择轴承类型和尺寸后，点击“生成三维模型”</span>
           </div>
-          <div class="material-legend" aria-label="零件颜色说明">
+          <div class="material-legend" aria-label="零件颜色说明" hidden>
             <span class="legend-item"><i class="swatch outer"></i>外圈</span>
             <span class="legend-item"><i class="swatch inner"></i>内圈</span>
             <span class="legend-item"><i class="swatch rolling"></i>滚动体</span>
@@ -257,9 +277,10 @@
         </div>
         <div class="toolbar">
           <label><input type="checkbox" id="cutaway"> 剖切视图</label>
-          <label><input type="checkbox" id="transparent"> 透明显示</label>
-          <label>爆炸距离 <input id="explode" type="range" min="0" max="100" value="0"></label>
+          <label><input type="checkbox" id="transparent"> 套圈透明</label>
+          <label>爆炸距离 <input id="explode" type="range" min="0" max="100" value="0"><output id="explodeValue" for="explode">0%</output></label>
           <button id="viewReset" class="secondary">复位视角</button>
+        </div>
         </div>
         <div class="lower">
           <section class="pane">
