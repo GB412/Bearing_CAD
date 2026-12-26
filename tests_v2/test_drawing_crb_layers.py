@@ -8,8 +8,8 @@ from ezdxf.tools.text_size import text_size
 import pytest
 
 from bearing_cad import drawing_crb_layers as crb
-from bearing_cad.drawing_variables import DrawingDataError
-from bearing_cad.drawing_preview import render_svg_preview
+from bearing_cad.drawing_variables import DrawingDataError, bridge_values
+from bearing_cad.drawing_preview import render_document_preview, render_svg_preview
 
 
 def _report(**items):
@@ -69,8 +69,7 @@ def test_assembly_replaces_sample_on_visible_layer_and_nested_page(tmp_path, mon
     report = _report(model="NU1016", B_="36", d="80", Dd="136", Z="11",
                      Lw="24", Dw="16", COMPANY="试验", rs_r="1.5",
                      rs_r_Upper="+0.5", rs_r_Lower="-0.1")
-    evidence = crb.repair_crb_export(path, "NU-00", originals, report, 1, 4)
-    saved = ezdxf.readfile(path)
+    saved, evidence = crb.repair_crb_export(path, "NU-00", originals, bridge_values(report), 1, 4)
     assert not saved.audit().errors
     assert saved.layers.get("6").is_off() and not saved.layers.get("90").is_off()
     visible = {e.dxf.text: e for e in disassemble.recursive_decompose(saved.modelspace())
@@ -81,7 +80,11 @@ def test_assembly_replaces_sample_on_visible_layer_and_nested_page(tmp_path, mon
         assert visible[limit].dxf.insert.y > 100 + text_size(visible["1.5"]).width
     assert evidence["resolved_slots"]["B_"] == 1
     assert evidence["resolved_slots"]["model"] == 1
-    render_svg_preview(path, tmp_path / "test.svg")
+    before = path.read_bytes()
+    assert render_document_preview(saved, tmp_path / "reused.svg") == render_svg_preview(
+        path, tmp_path / "fresh.svg")
+    assert (tmp_path / "reused.svg").read_bytes() == (tmp_path / "fresh.svg").read_bytes()
+    assert path.read_bytes() == before
 
 
 def test_loose_rib_uses_confirmed_geometry_and_page_five(tmp_path, monkeypatch):
@@ -92,7 +95,7 @@ def test_loose_rib_uses_confirmed_geometry_and_page_five(tmp_path, monkeypatch):
     report = crb.prepare_crb_layout(
         _report(model="NUP1008", d0=None, d2=None, a_=None, PT=None, PT12=None),
         dict(configuration="NUP", bore_d_mm=40, inner_rib_tip_d_mm=52, rib_width_mm=2), 5)
-    crb.repair_crb_export(path, "NUP-12", originals, report, 5, 5)
+    crb.repair_crb_export(path, "NUP-12", originals, bridge_values(report), 5, 5)
     values = [e.dxf.text for e in ezdxf.readfile(path).modelspace().query('TEXT[layer=="90"]')]
     assert sorted(values) == sorted(["NUP1008", "40", "52", "2", "5", "5"])
 
@@ -101,7 +104,7 @@ def test_unknown_layout_or_incomplete_bridge_trace_rejected(tmp_path, monkeypatc
     path, originals = _fixture(tmp_path, monkeypatch, "NU-02", [("Model", 20)], [("asdf", 20)])
     before = path.read_bytes()
     with pytest.raises(DrawingDataError, match="locate original"):
-        crb.repair_crb_export(path, "NU-02", originals[:-1], _report(), 3, 4)
+        crb.repair_crb_export(path, "NU-02", originals[:-1], [], 3, 4)
     with pytest.raises(DrawingDataError, match="missing required"):
-        crb.repair_crb_export(path, "NU-02", originals, _report(model="NU1016"), 3, 4)
+        crb.repair_crb_export(path, "NU-02", originals, bridge_values(_report(model="NU1016")), 3, 4)
     assert path.read_bytes() == before

@@ -46,6 +46,18 @@ def test_environment_check_reports_specific_missing_inputs(tmp_path):
     assert any("resources" in item.lower() or "database" in item.lower() for item in report["failures"])
     assert any("bridge" in item.lower() for item in report["failures"])
 
+def test_readiness_uses_the_exporters_dwg_versions(tmp_path):
+    folder = tmp_path / "Resource" / "哑图" / "深沟球DWG"
+    folder.mkdir(parents=True)
+    # The old status check accepted anything with an AC10 prefix.
+    (folder / "0_00KS.DWG").write_bytes(b"AC1099")
+    (folder / "0_01KS.DWG").write_bytes(b"AC1021")
+    failures = environment_check(tmp_path, None)["failures"]
+    issue = next(item for item in failures if "深沟球DWG" in item)
+    assert "0_00KS.DWG" in issue and "0_02.DWG" in issue
+    assert "0_01KS.DWG" not in issue
+
+
 def test_drawing_export_fails_closed_without_bridge(tmp_path):
     handler=Dummy()
     create_drawing(handler,{"design":{},"drawing":{}},tmp_path,None,None,Lock())

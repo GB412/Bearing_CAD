@@ -7,9 +7,7 @@ import pytest
 
 from bearing_cad.drawing_runner import (
     DrawingExportError, generate_drawing_bundle, resolve_templates, SHEETS,
-    _source_audit_cache_marker, _acb_cage_getter_cache_marker,
-    _crb_drawing_getter_cache_marker,
-    _robas_standard_getter_cache_marker,
+    _drawing_cache_markers,
 )
 
 TEMPLATES = {
@@ -104,45 +102,26 @@ def test_dgb_source_audit_changes_bundle_cache_identity_but_not_other_types():
         "original_source_shoulder_matches_cad": {"d2": True, "Dd2": True},
     }
     kind = "rolling.deep_groove_ball"
-    assert _source_audit_cache_marker(kind, mismatch) != (
-        _source_audit_cache_marker(kind, matched))
-    assert _source_audit_cache_marker(kind, mismatch)["dgb_shoulder_source_audit"] == {
+    assert _drawing_cache_markers(kind, mismatch) != (
+        _drawing_cache_markers(kind, matched))
+    assert _drawing_cache_markers(kind, mismatch)["dgb_shoulder_source_audit"] == {
         "source_mm": {"d2": 49.2, "Dd2": 58.81},
         "matches_cad": {"d2": False, "Dd2": False},
     }
-    assert _source_audit_cache_marker(
-        "rolling.angular_contact_ball", mismatch) == {}
-    assert _source_audit_cache_marker(
-        "rolling.cylindrical_roller", matched) == {}
+    for other in ("rolling.angular_contact_ball", "rolling.cylindrical_roller"):
+        assert _drawing_cache_markers(other, matched) == _drawing_cache_markers(other, mismatch)
 
 
-def test_acb_cage_rounding_bumps_cache_identity_only_for_angular_contact():
-    assert _acb_cage_getter_cache_marker("rolling.angular_contact_ball") == {
-        "acb_cage_getter_precision": "robas.public-getters.v1",
+@pytest.mark.parametrize("family,specific", [
+    ("deep_groove_ball", {"dgb_shoulder_source_audit": {"source_mm": {}, "matches_cad": {}}}),
+    ("angular_contact_ball", {"acb_cage_getter_precision": "robas.public-getters.v1"}),
+    ("cylindrical_roller", {"crb_drawing_getter_parity": "robas.crb-public-getters.v1"}),
+])
+def test_drawing_cache_markers_stay_family_scoped(family, specific):
+    assert _drawing_cache_markers("rolling." + family, None) == {
+        "robas_standard_lookup_getter": "bearing-diameter.v2", **specific,
     }
-    assert _acb_cage_getter_cache_marker("rolling.deep_groove_ball") == {}
-    assert _acb_cage_getter_cache_marker("rolling.cylindrical_roller") == {}
-
-
-def test_crb_original_getter_source_parity_cache_version_is_bearing_scoped():
-    assert _crb_drawing_getter_cache_marker("rolling.cylindrical_roller")=={
-        "crb_drawing_getter_parity":"robas.crb-public-getters.v1",
-    }
-    assert _crb_drawing_getter_cache_marker("rolling.angular_contact_ball")=={}
-    assert _crb_drawing_getter_cache_marker("rolling.deep_groove_ball")=={}
-
-
-
-def test_all_three_source_standard_getter_contracts_bump_drawing_cache_keys():
-    for kind in (
-        "rolling.deep_groove_ball",
-        "rolling.angular_contact_ball",
-        "rolling.cylindrical_roller",
-    ):
-        assert _robas_standard_getter_cache_marker(kind)=={
-            "robas_standard_lookup_getter":"bearing-diameter.v2",
-        }
-    assert _robas_standard_getter_cache_marker("unknown") == {}
+    assert _drawing_cache_markers("unknown", None) == {}
 
 
 def test_nup_fifth_sheet_is_required_in_cached_artifact(tmp_path):
@@ -170,6 +149,14 @@ def test_nup_fifth_sheet_is_required_in_cached_artifact(tmp_path):
     (folder / "drawing_manifest.json").write_text(
         json.dumps(manifest), encoding="utf-8")
     assert verify_drawing_bundle(folder, "fake-nup")["sheets"][-1]["view"] == "loose_rib"
+    # Intact files with valid hashes must still belong to the advertised view.
+    for field, wrong_name in (("file", "assembly.dxf"), ("preview_file", "assembly.svg")):
+        last = sheets[-1]
+        sheets[-1] = {**last, field: wrong_name}
+        (folder / "drawing_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        with pytest.raises(DrawingExportError, match="filename does not match"):
+            verify_drawing_bundle(folder, "fake-nup")
+        sheets[-1] = last
     manifest["sheets"] = manifest["sheets"][:-1]
     (folder / "drawing_manifest.json").write_text(
         json.dumps(manifest), encoding="utf-8")

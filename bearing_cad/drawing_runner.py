@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 
 import ezdxf
-from .drawing_preview import render_svg_preview
+from .drawing_preview import render_document_preview
 from .drawing_crb_layers import (
     LAYOUT_VERSION, checked_template, prepare_crb_layout, repair_crb_export,
     uses_crb_layout,
@@ -67,48 +67,22 @@ class DrawingExportError(RuntimeError):
     pass
 
 
-def _source_audit_cache_marker(bearing_type: str, evidence: dict | None) -> dict:
-    """Re-export DGB outputs when source/CAD shoulder evidence changes.
-
-    Cached drawing manifests are immutable; adding metadata only to the
-    manifest without changing the key could keep showing an old diagnosis.
-    Other bearing types retain their existing cache identity.
-    """
-    if bearing_type != "rolling.deep_groove_ball":
+def _drawing_cache_markers(bearing_type: str, evidence: dict | None) -> dict:
+    """Retain each family's cache identity even if rounded drawing text agrees."""
+    markers: dict[str, object] = {"robas_standard_lookup_getter": "bearing-diameter.v2"}
+    if bearing_type == "rolling.deep_groove_ball":
+        source = evidence or {}
+        markers["dgb_shoulder_source_audit"] = {
+            "source_mm": source.get("original_source_shoulder_mm", {}),
+            "matches_cad": source.get("original_source_shoulder_matches_cad", {}),
+        }
+    elif bearing_type == "rolling.angular_contact_ball":
+        markers["acb_cage_getter_precision"] = "robas.public-getters.v1"
+    elif bearing_type == "rolling.cylindrical_roller":
+        markers["crb_drawing_getter_parity"] = "robas.crb-public-getters.v1"
+    else:
         return {}
-    evidence = evidence or {}
-    return {"dgb_shoulder_source_audit": {
-        "source_mm": evidence.get("original_source_shoulder_mm", {}),
-        "matches_cad": evidence.get("original_source_shoulder_matches_cad", {}),
-    }}
-
-
-def _acb_cage_getter_cache_marker(bearing_type: str) -> dict:
-    """Ensure old ACB manifests cannot mask a revised 2D getter contract.
-
-    Immutable drawing bundles must be regenerated even when rounded TEXT
-    happens to be identical but the source provenance fields have changed.
-    Other bearing types preserve their previous cache identity.
-    """
-    return ({"acb_cage_getter_precision": "robas.public-getters.v1"}
-            if bearing_type == "rolling.angular_contact_ball" else {})
-
-
-def _crb_drawing_getter_cache_marker(bearing_type: str) -> dict:
-    """Version original CRB getter-parity output without invalidating others."""
-    return ({"crb_drawing_getter_parity": "robas.crb-public-getters.v1"}
-            if bearing_type == "rolling.cylindrical_roller" else {})
-
-
-def _robas_standard_getter_cache_marker(bearing_type: str) -> dict:
-    """Bump immutable drawing bundles for the 0.01-mm source lookup contract.
-
-    This applies to all three original bearing types because their public
-    BearingInsideDia and BearingOutsideDia getters share that precision.
-    """
-    return ({"robas_standard_lookup_getter": "bearing-diameter.v2"}
-            if bearing_type in TEMPLATES or bearing_type == "rolling.cylindrical_roller"
-            else {})
+    return markers
 
 
 def _digest(file: Path) -> str:
@@ -119,10 +93,14 @@ def _digest(file: Path) -> str:
     return h.hexdigest()
 
 
+def _sheet_views(bearing_type: str | None, configuration: str | None) -> tuple[str, ...]:
+    if bearing_type == "rolling.cylindrical_roller" and configuration == "NUP":
+        return SHEETS_NUP
+    return SHEETS
 
 
 def verify_drawing_bundle(folder: Path, expected_key: str | None = None) -> dict:
-    """Verify a complete previously exported RoBAS four-sheet DXF bundle."""
+    """Verify a complete previously exported RoBAS DXF bundle."""
     folder = Path(folder)
     manifest = json.loads((folder / "drawing_manifest.json").read_text(encoding="utf-8"))
     if manifest.get("schema_version") != "robas.drawing.bundle.v1":
@@ -130,18 +108,15 @@ def verify_drawing_bundle(folder: Path, expected_key: str | None = None) -> dict
     if expected_key is not None and manifest.get("bundle_key") != expected_key:
         raise DrawingExportError("RoBAS drawing cache identity mismatch")
     sheets = manifest.get("sheets")
-    if not isinstance(sheets, list) or len(sheets) not in {4, 5}:
+    if not isinstance(sheets, list) or any(not isinstance(sheet, dict) for sheet in sheets):
         raise DrawingExportError("Incomplete RoBAS drawing manifest")
-    target_views = (SHEETS_NUP if manifest.get("bearing_type") == "rolling.cylindrical_roller"
-                    and manifest.get("configuration") == "NUP" else SHEETS)
-    if [sheet.get("view") for sheet in sheets] != list(target_views):
+    target_views = _sheet_views(manifest.get("bearing_type"), manifest.get("configuration"))
+    if tuple(sheet.get("view") for sheet in sheets) != target_views:
         raise DrawingExportError("Unexpected drawing-sheet order")
     for sheet in sheets:
         name = sheet.get("file")
-        if not isinstance(name, str) or name != Path(name).name or name not in {
-            "assembly.dxf", "outer_ring.dxf", "inner_ring.dxf", "cage.dxf", "loose_rib.dxf"
-        }:
-            raise DrawingExportError("Unsafe drawing-sheet filename")
+        if name != sheet["view"] + ".dxf":
+            raise DrawingExportError("DXF filename does not match its view")
         path = folder / name
         if path.is_symlink() or not path.is_file() or path.stat().st_size != sheet.get("size_bytes"):
             raise DrawingExportError("Missing or modified DXF: " + name)
@@ -149,9 +124,10 @@ def verify_drawing_bundle(folder: Path, expected_key: str | None = None) -> dict
             raise DrawingExportError("DXF checksum mismatch: " + name)
         preview_name = sheet.get("preview_file")
         if preview_name:
+            if preview_name != sheet["view"] + ".svg":
+                raise DrawingExportError("SVG filename does not match its view")
             preview = folder / preview_name
-            if (preview_name != Path(preview_name).name or
-                    preview.suffix.lower() != ".svg" or
+            if (preview.is_symlink() or
                     not preview.is_file() or
                     preview.stat().st_size != sheet.get("preview_size_bytes") or
                     _digest(preview) != sheet.get("preview_sha256")):
@@ -169,13 +145,18 @@ def resolve_templates(resources: Path, bearing_type: str, configuration: str | N
     base = Path(resources) / "Resource" / "哑图" / subdir
     available = {file.name.casefold(): file for file in base.iterdir()} if base.is_dir() else {}
     selected = []
+    invalid = []
     for name in names:
         match = available.get(name.casefold())
-        if match is None or match.is_symlink() or match.read_bytes()[:6] not in {b"AC1015", b"AC1021", b"AC1027"}:
-            # Original provided RoBAS templates use AC1021 (DWG 2007),
-            # with additional templates using AC1015 (DWG 2000).
-            raise DrawingExportError(f"Missing or unsupported original DWG template: {name}")
-        selected.append(match)
+        if match is not None and not match.is_symlink() and match.is_file():
+            with match.open("rb") as stream:
+                if stream.read(6) in {b"AC1015", b"AC1021", b"AC1027"}:
+                    selected.append(match)
+                    continue
+        invalid.append(name)
+    if invalid:
+        raise DrawingExportError(
+            f"Missing or unsupported original DWG template: {base} ({', '.join(invalid)})")
     return tuple(selected)
 
 
@@ -191,15 +172,14 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
                             chamfer2_mm: float | None = None,
                             legacy_values: dict | None = None,
                             cage: CageSpec | None = None) -> Path:
-    """Produce four DXF sheets with RoBAS's original TEXT replacement behavior.
+    """Produce a RoBAS drawing bundle, including the loose rib for NUP.
 
     Empty SQLite variables become blank text as in original ChangeCADTexts.
     No independent 2D-vs-3D outline check or full-table completeness gate.
     The Windows CADImport real-DWG runtime remains mandatory.
     """
     templates = resolve_templates(resources, bearing_type, configuration)
-    views = (SHEETS_NUP if bearing_type == "rolling.cylindrical_roller"
-             and configuration == "NUP" else SHEETS)
+    views = _sheet_views(bearing_type, configuration)
     if len(templates) != len(views):
         raise DrawingExportError("Selected template set has an incorrect number of sheets")
     if os.name != "nt":
@@ -216,47 +196,36 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
     validated_input_report = report
     if legacy_values is not None and not isinstance(legacy_values, dict):
         raise DrawingExportError("legacy_values must be an explicit mapping")
-    auto_evidence = None
-    automatically_derived_legacy = {}
-    actual_legacy = dict(legacy_values or {})
+    # Explicit inputs override source defaults. Keep the source values for the audit.
+    overrides = legacy_values or {}
     if bearing_type == "rolling.deep_groove_ball":
-        auto_values, auto_evidence = derive_dgb_drawing_values(
+        derived, auto_evidence = derive_dgb_drawing_values(
             parameters=parameters, cage=cage, resources=Path(resources),
-            chamfer1_mm=chamfer1_mm,
-            radial_clearance_group=radial_clearance_group,
+            chamfer1_mm=chamfer1_mm, radial_clearance_group=radial_clearance_group,
             bearing_model=model)
-        # Caller-supplied legacy inputs take precedence; their disagreement
-        # with the source is reported, not silently treated as approved.
-        automatically_derived_legacy = auto_values
-        actual_legacy = {**auto_values, **actual_legacy}
-    if bearing_type == "rolling.angular_contact_ball":
+        report = apply_deep_groove_dimensions(
+            report=report, parameters=parameters, legacy_values=derived | overrides)
+    elif bearing_type == "rolling.angular_contact_ball":
         race_auto, race_evidence = derive_acb_race_drawing_values(parameters)
         cage_auto, cage_evidence = derive_acb_cage_drawing_values(
             parameters=parameters, cage=cage)
-        # Caller legacy values can override the nominal source labels; do not
-        # silently imply that such an input was engineering-reviewed.
-        automatically_derived_legacy = {**race_auto, **cage_auto}
-        actual_legacy = {**automatically_derived_legacy, **actual_legacy}
+        derived = race_auto | cage_auto
         auto_evidence = {
             "source": "RoBAS ACBGeometry and StraightPocketCage",
-            "autofilled_input_keys": sorted(set(race_auto) | set(cage_auto)),
+            "autofilled_input_keys": sorted(derived),
             "race": race_evidence,
             "cage": cage_evidence,
             "warnings": race_evidence["warnings"] + cage_evidence["warnings"],
         }
-    if bearing_type == "rolling.deep_groove_ball":
-        report = apply_deep_groove_dimensions(
-            report=report, parameters=parameters, legacy_values=actual_legacy)
-    if bearing_type == "rolling.angular_contact_ball":
         report = apply_angular_contact_dimensions(
-            report=report, parameters=parameters, legacy_values=actual_legacy)
-    if bearing_type == "rolling.cylindrical_roller":
-        crb_auto, auto_evidence = derive_crb_source_drawing_values(parameters)
-        automatically_derived_legacy = crb_auto
-        actual_legacy = {**crb_auto, **actual_legacy}
+            report=report, parameters=parameters, legacy_values=derived | overrides)
+    elif bearing_type == "rolling.cylindrical_roller":
+        derived, auto_evidence = derive_crb_source_drawing_values(parameters)
         report = apply_cylindrical_roller_dimensions(
-            report=report, parameters=parameters, legacy_values=actual_legacy,
+            report=report, parameters=parameters, legacy_values=derived | overrides,
             resources=Path(resources))
+    else:
+        raise DrawingExportError(f"Unsupported drawing family: {bearing_type}")
     report = apply_robas_loads(
         report=report, resources=Path(resources),
         bearing_type=bearing_type, parameters=parameters)
@@ -283,8 +252,8 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
     template_hashes = [_digest(template) for template in templates]
     crb_layout = uses_crb_layout(bearing_type, configuration)
     if crb_layout:
-        for template, digest in zip(templates, template_hashes):
-            checked_template(template, digest)
+        profiles = [checked_template(template, digest)
+                    for template, digest in zip(templates, template_hashes)]
         report = prepare_crb_layout(report, parameters, len(views))
     # Reapply explicitly checked engineering values, validated on input, only
     # after all automatic source calculations and lookup-table overlays.
@@ -298,8 +267,7 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
         model_label=effective_drawing_model(report),
         configuration=configuration, accuracy_class=accuracy_class,
         diameter_series=diameter_series)
-    legacy_override_evidence = explicit_legacy_override_audit(
-        automatically_derived_legacy, legacy_values)
+    legacy_override_evidence = explicit_legacy_override_audit(derived, legacy_values)
     # Faithfully reproduce FrmMain.ChangeCADTexts: all DataTable rows participate
     # in the original replacement loop, including blank/DBNull values.
     # The original software does not require the complete database to be filled.
@@ -307,19 +275,17 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
         raise DrawingExportError("Expected lowercase SHA256 of the confirmed 3D design request")
     target_root = Path(output_root)
     target_root.mkdir(parents=True, exist_ok=True)
+    rows = bridge_values(report)
     identity = sha256(json.dumps({
         "request_hash": request_hash, "db_sha256": report["database_sha256"],
         "templates_sha256": template_hashes,
         **({"crb_annotation_layout": LAYOUT_VERSION} if crb_layout else {}),
-        "variables": bridge_values(report), "engine": "robas.dwg.cadimport.v1.svgpreview.v3.variable-diagnostics.v1.standards.v1.design-values.v1",
+        "variables": rows, "engine": "robas.dwg.cadimport.v1.svgpreview.v3.variable-diagnostics.v1.standards.v1.design-values.v1",
         "drawing_audit_version": "template-provenance-and-model-consistency.v1",
         "model_consistency": model_consistency,
         "legacy_override_evidence": legacy_override_evidence,
         "radial_clearance_group": radial_clearance_group,
-        **_source_audit_cache_marker(bearing_type, auto_evidence),
-        **_acb_cage_getter_cache_marker(bearing_type),
-        **_crb_drawing_getter_cache_marker(bearing_type),
-        **_robas_standard_getter_cache_marker(bearing_type),
+        **_drawing_cache_markers(bearing_type, auto_evidence),
     }, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     destination = target_root / identity
     if destination.exists():
@@ -328,9 +294,9 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
     with tempfile.TemporaryDirectory(prefix=".drawing-staging-", dir=target_root) as temp:
         folder = Path(temp)
         mapping = folder / "variables.json"
-        mapping.write_text(json.dumps(bridge_values(report), ensure_ascii=False), encoding="utf-8")
+        mapping.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
         sheets = []
-        for page, (name, template) in enumerate(zip(views, templates), 1):
+        for page, (name, template, digest) in enumerate(zip(views, templates, template_hashes), 1):
             output = folder / (name + ".dxf")
             try:
                 result = subprocess.run(
@@ -350,20 +316,20 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
                 raise DrawingExportError(f"CADImport response is not JSON for {name}") from error
             if response.get("exact_match_count", 0) < 1 or not output.is_file():
                 raise DrawingExportError(f"CADImport did not replace any TEXT in {name}")
+            if _digest(template) != digest:
+                raise DrawingExportError(f"Template changed during export: {template.name}")
             layout_evidence = {}
             if crb_layout:
-                profile = checked_template(template, _digest(template))
-                evidence = repair_crb_export(output, profile, response.get("texts"),
-                                             report, page, len(views))
+                document, evidence = repair_crb_export(
+                    output, profiles[page - 1], response.get("texts"), rows, page, len(views))
                 layout_evidence["crb_annotation_layout"] = evidence
+            else:
+                document = ezdxf.readfile(output)
             try:
                 variable_diagnostics = sheet_variable_diagnostics(report, response.get("matched_keys"))
             except ValueError as error:
                 raise DrawingExportError(f"Invalid CADImport TEXT-key diagnostics in {name}") from error
-            # Audit the exported DXF only. Template outline versus the 3D
-            # model, and reference DXF geometry comparisons, are NOT required
-            # by the original RoBAS TEXT-replacement workflow.
-            document = ezdxf.readfile(str(output))
+            # Reuse the final readback. Audit and preview never save changes to disk.
             audit = document.audit()
             if audit.errors:
                 raise DrawingExportError(
@@ -371,11 +337,11 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
             suspected_unmapped = suspected_unmapped_dxf_tokens(
                 document, (row["name"] for row in report["variables"]))
             preview = folder / (name + ".svg")
-            preview_report = render_svg_preview(output, preview)
+            preview_report = render_document_preview(document, preview)
             sheets.append({
                 **layout_evidence,
                 "view": name, "file": output.name, "size_bytes": output.stat().st_size,
-                "sha256": _digest(output), "template_sha256": _digest(template),
+                "sha256": _digest(output), "template_sha256": digest,
                 "template_file": template.name,
                 "preview_file": preview.name, "preview_size_bytes": preview.stat().st_size,
                 "preview_sha256": _digest(preview),

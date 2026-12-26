@@ -169,8 +169,8 @@ def _decoded(value):
     return decode_dxf_unicode(decode_mif_to_unicode(value))
 
 
-def repair_crb_export(output: Path, name: str, originals: list, report: dict,
-                      page: int, total: int) -> dict:
+def repair_crb_export(output: Path, name: str, originals: list, rows: list[dict],
+                      page: int, total: int) -> tuple[ezdxf.document.Drawing, dict]:
     """Publish one set of current annotations and verify the saved DXF."""
     document = ezdxf.readfile(output)
     space = document.modelspace()
@@ -188,7 +188,7 @@ def repair_crb_export(output: Path, name: str, originals: list, report: dict,
     layer.on()
     layer.thaw()
 
-    values = {r["name"]: str(r["value"] or "") for r in report["variables"]}
+    values = {row["name"]: row["value"] for row in rows}
     used = Counter()
     expected = {}
     for entity, original in live:
@@ -236,6 +236,6 @@ def repair_crb_export(output: Path, name: str, originals: list, report: dict,
         if entity.dxf.insert in anchors:
             raise DrawingDataError(f"{name}: overlapping CRB annotations")
         anchors.add(entity.dxf.insert)
-    return {"version": LAYOUT_VERSION, "source_layer": "90" if shared else "6",
-            "visible_layer": "90", "page": page, "page_count": total,
-            "verified_text_count": len(expected), "resolved_slots": dict(used)}
+    return saved, {"version": LAYOUT_VERSION, "source_layer": "90" if shared else "6",
+                   "visible_layer": "90", "page": page, "page_count": total,
+                   "verified_text_count": len(expected), "resolved_slots": dict(used)}

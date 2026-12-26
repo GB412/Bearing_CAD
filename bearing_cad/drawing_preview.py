@@ -1,6 +1,6 @@
 """Readable SVG *preview* of RoBAS DXF, without changing the delivered DXF.
 
-Original CADImport DWG -> DXF is the authority. This isolated renderer fixes
+The final exported DXF is the authority. This isolated renderer fixes
 legacy MIF-encoded Chinese TEXT and frames the existing engineering drawing.
 It never rewrites TEXT, STYLE, drawing geometry or fonts in the exported DXF.
 """
@@ -104,7 +104,11 @@ def render_svg_preview(dxf_path: Path, svg_path: Path) -> dict:
     DXF entity coordinates, text and font references on disk are immutable.
     This is not a manufacturing approval or a pixel-equivalent AutoCAD export.
     """
-    document = ezdxf.readfile(str(dxf_path))
+    return render_document_preview(ezdxf.readfile(dxf_path), svg_path)
+
+
+def render_document_preview(document: ezdxf.document.Drawing, svg_path: Path) -> dict:
+    """Consume the final in-memory DXF. Preview font/text changes must never be saved."""
     frame = _frame_bounds(document.modelspace())
     fallback_font = _cjk_preview_font()
     decoded_count = 0

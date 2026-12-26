@@ -16,7 +16,7 @@ import subprocess
 from .contracts import ContractError,parse_request
 from .drawing_variables import DrawingDataError
 from .drawing_runner import (
-    DrawingExportError, generate_drawing_bundle, verify_drawing_bundle, resolve_templates,
+    TEMPLATES, DrawingExportError, generate_drawing_bundle, verify_drawing_bundle, resolve_templates,
 )
 
 _DRAW_TOKEN=r"([a-f0-9]{32})"
@@ -24,11 +24,8 @@ SHEET_ROUTE=re.compile(r"^/api/v2/cad/drawings/"+_DRAW_TOKEN+r"/files/(assembly|
 MANIFEST_ROUTE=re.compile(r"^/api/v2/cad/drawings/"+_DRAW_TOKEN+r"$")
 _OPTIONS={"model","accuracy_class","diameter_series","chamfer1_mm","chamfer2_mm","radial_clearance_group","legacy_values","checked_values"}
 
-_REQUIRED_TEMPLATES = {
-    "深沟球DWG": ("0_00KS.DWG", "0_01KS.DWG", "0_02.DWG", "0_07.DWG"),
-    "角接触DWG": ("6_00_ZDSTW.dwg", "6_01SK.DWG", "6_02SK.DWG", "6_07_ZDST.dwg"),
-    "单列圆柱DWG": ("N-00.dwg", "N-01.dwg", "N-02.dwg", "N-06.dwg"),
-}
+_BASE_BEARINGS = ("rolling.deep_groove_ball", "rolling.angular_contact_ball",
+                  "rolling.cylindrical_roller:N")
 _REQUIRED_DATABASES = ("DGBData.db", "ACBData.db", "CRBData.db")
 _REQUIRED_CSV = ("球轴承零件相关系数.csv", "圆柱滚子轴承相关系数.csv", "BallDB.csv", "CylinderRollerDB.csv", "CylinderRollerDiameterDB.csv")
 
@@ -42,15 +39,11 @@ def environment_check(resources: Path | None, bridge: Path | None) -> dict:
     if root is None or not root.is_dir():
         failures.append("RoBAS resources directory is missing")
     else:
-        for directory, names in _REQUIRED_TEMPLATES.items():
-            folder = root / "Resource" / "哑图" / directory
-            available = {p.name.casefold(): p for p in folder.iterdir()} if folder.is_dir() else {}
-            for name in names:
-                path = available.get(name.casefold())
-                if path is None:
-                    failures.append("Missing DWG template: " + str(folder / name))
-                elif path.read_bytes()[:4] != b"AC10":
-                    failures.append("Invalid DWG signature: " + str(path))
+        for key in _BASE_BEARINGS:
+            try:
+                resolve_templates(root, *key.split(":"))
+            except (DrawingExportError, OSError) as error:
+                failures.append(str(error))
         for name in _REQUIRED_DATABASES:
             database = root / "Data" / name
             if not database.is_file():
@@ -101,15 +94,16 @@ def enabled(resources: Path | None,bridge: Path | None) -> bool:
 
 def drawing_status(handler,resources,bridge):
     check = environment_check(resources, bridge)
-    supported = ["rolling.deep_groove_ball", "rolling.angular_contact_ball",
-                 "rolling.cylindrical_roller:N"]
+    supported = list(_BASE_BEARINGS)
     if resources is not None:
-        for variant in ("NU", "NJ", "NF", "NUP"):
+        for key in TEMPLATES:
+            if key in _BASE_BEARINGS:
+                continue
             try:
-                resolve_templates(Path(resources), "rolling.cylindrical_roller", variant)
+                resolve_templates(resources, *key.split(":"))
             except (DrawingExportError, OSError):
                 continue
-            supported.append("rolling.cylindrical_roller:" + variant)
+            supported.append(key)
     handler._respond(200,{
         "available": check["available"],
         "failures": check["failures"],
