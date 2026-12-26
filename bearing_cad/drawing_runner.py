@@ -15,6 +15,10 @@ import tempfile
 
 import ezdxf
 from .drawing_preview import render_svg_preview
+from .drawing_crb_layers import (
+    LAYOUT_VERSION, checked_template, prepare_crb_layout, repair_crb_export,
+    uses_crb_layout,
+)
 
 from .drawing_variables import prepare_variables, bridge_values, restore_checked_values
 from .drawing_legacy_technical import technical_condition_rows, apply_technical_conditions
@@ -276,6 +280,12 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
         bearing_type=bearing_type, bore_d_mm=parameters["bore_d_mm"],
         accuracy_class=accuracy_class, diameter_series=diameter_series,
         radial_clearance_group=radial_clearance_group)
+    template_hashes = [_digest(template) for template in templates]
+    crb_layout = uses_crb_layout(bearing_type, configuration)
+    if crb_layout:
+        for template, digest in zip(templates, template_hashes):
+            checked_template(template, digest)
+        report = prepare_crb_layout(report, parameters, len(views))
     # Reapply explicitly checked engineering values, validated on input, only
     # after all automatic source calculations and lookup-table overlays.
     report = restore_checked_values(report, validated_input_report, checked_values)
@@ -299,7 +309,8 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
     target_root.mkdir(parents=True, exist_ok=True)
     identity = sha256(json.dumps({
         "request_hash": request_hash, "db_sha256": report["database_sha256"],
-        "templates_sha256": [_digest(template) for template in templates],
+        "templates_sha256": template_hashes,
+        **({"crb_annotation_layout": LAYOUT_VERSION} if crb_layout else {}),
         "variables": bridge_values(report), "engine": "robas.dwg.cadimport.v1.svgpreview.v3.variable-diagnostics.v1.standards.v1.design-values.v1",
         "drawing_audit_version": "template-provenance-and-model-consistency.v1",
         "model_consistency": model_consistency,
@@ -319,7 +330,7 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
         mapping = folder / "variables.json"
         mapping.write_text(json.dumps(bridge_values(report), ensure_ascii=False), encoding="utf-8")
         sheets = []
-        for name, template in zip(views, templates):
+        for page, (name, template) in enumerate(zip(views, templates), 1):
             output = folder / (name + ".dxf")
             try:
                 result = subprocess.run(
@@ -339,6 +350,12 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
                 raise DrawingExportError(f"CADImport response is not JSON for {name}") from error
             if response.get("exact_match_count", 0) < 1 or not output.is_file():
                 raise DrawingExportError(f"CADImport did not replace any TEXT in {name}")
+            layout_evidence = {}
+            if crb_layout:
+                profile = checked_template(template, _digest(template))
+                evidence = repair_crb_export(output, profile, response.get("texts"),
+                                             report, page, len(views))
+                layout_evidence["crb_annotation_layout"] = evidence
             try:
                 variable_diagnostics = sheet_variable_diagnostics(report, response.get("matched_keys"))
             except ValueError as error:
@@ -356,6 +373,7 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
             preview = folder / (name + ".svg")
             preview_report = render_svg_preview(output, preview)
             sheets.append({
+                **layout_evidence,
                 "view": name, "file": output.name, "size_bytes": output.stat().st_size,
                 "sha256": _digest(output), "template_sha256": _digest(template),
                 "template_file": template.name,
@@ -395,7 +413,8 @@ def generate_drawing_bundle(*, resources: Path, bridge: Path, output_root: Path,
             "request_hash": request_hash,
             "database_sha256": report["database_sha256"],
             "bundle_key": identity,
-            "engine": "CADImport original DWG template TEXT replacement",
+            "engine": ("CADImport DWG TEXT replacement + verified CRB annotation layers"
+                       if crb_layout else "CADImport original DWG template TEXT replacement"),
             "sheets": sheets,
         }
         (folder / "drawing_manifest.json").write_text(
