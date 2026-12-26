@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bearingForms,cageFields,cageForms,cageChoices,defaultCageEnabled,requestFromFields,validateArtifact,buildAssemblyIndex,apiMessage,geometryIssues,scaleGeometryFields,describeCadError} from '../../frontend/rolling/rolling_manifest.js';
+import {bearingForms,cageFields,cageForms,cageChoices,requestFromFields,validateArtifact,buildAssemblyIndex,apiMessage,geometryIssues,scaleGeometryFields,describeCadError} from '../../frontend/rolling/rolling_manifest.js';
 
 const values=kind=>Object.fromEntries(bearingForms[kind].fields.map(([key,,value])=>[key,String(value)]));
 const deep='rolling.deep_groove_ball', cylindrical='rolling.cylindrical_roller', angular='rolling.angular_contact_ball';
@@ -93,7 +93,6 @@ test('all four geometry cage modes match their explicit backend parameter contra
  const stamped=requestFromFields(values(deep),{kind:'stamping_double_half',...fixture('stamping_double_half')},deep);
  assert.equal(stamped.cage.rivet_shaft_d_mm,1);
  assert.equal(stamped.cage.board_thickness_mm,.7);
- assert.deepEqual([defaultCageEnabled[deep],defaultCageEnabled[cylindrical],defaultCageEnabled[angular]],[false,false,false]);
  assert.deepEqual(cageChoices[deep],['stamping_double_half']);
 });
 test('unsupported and incomplete cages fail rather than silently changing geometry',()=>{
@@ -143,6 +142,12 @@ test('angular bore 40→50 reports linked shoulders and groove instead of CAD fa
  const error=describeCadError({error:{error_code:'PARAMETER_INVALID',
   field_path:'/parameters',message:'Expected bore < inner right < inner left < pitch < outer right < outer left < outside'}},422);
  assert.match(error.message,/内圈右肩/);
+});
+test('axial raceway errors do not send the designer to radial dimensions',()=>{
+ const message=text=>describeCadError({error:{message:text}},422).message;
+ assert.match(message('Raceway cutter crosses the axial end face'),/轴向宽度/);
+ assert.match(message('Raceway cuts through bore or outside envelope'),/内外径/);
+ assert.match(message('Raceway cuts through the bore or outside diameter'),/内外径/);
 });
 test('explicit proportional scaling preserves counts, contact angle, configuration and cage',()=>{
  const a=scaleGeometryFields(values(angular),null,angular,'50');

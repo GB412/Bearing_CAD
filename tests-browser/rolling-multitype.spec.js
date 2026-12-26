@@ -48,6 +48,7 @@ test('one workbench drives cylindrical NUP and angular contact without stale res
  expect(requests[0].parameters.configuration).toBe('NUP');
  expect(requests[0].cage).toBeUndefined();
  await expect(page.locator('#parts input')).toHaveCount(14);
+ await expect(page.locator('#cageEnabled')).not.toBeChecked();
  await page.locator('#cageEnabled').check();
  await expect(page.locator('#cageKind')).toHaveValue('cylindrical_window');
  await page.locator('#generate').click();
@@ -68,6 +69,7 @@ test('one workbench drives cylindrical NUP and angular contact without stale res
  await expect.poll(()=>page.evaluate(()=>window.rollingViewerSnapshot().instances.length)).toBe(19);
  expect(requests.at(-1).parameters.contact_angle_deg).toBe(25);
  expect(requests.at(-1).parameters.inner_shoulder_right_d_mm).toBe(47);
+ await expect(page.locator('#cageEnabled')).not.toBeChecked();
  await page.locator('#cageEnabled').check();
  await expect(page.locator('#cageKind')).toHaveValue('straight_pocket');
  await page.locator('#generate').click();
@@ -80,6 +82,7 @@ test('one workbench drives cylindrical NUP and angular contact without stale res
  await page.locator('#generate').click();
  await expect.poll(()=>page.evaluate(()=>window.rollingViewerSnapshot().instances.length)).toBe(13);
  expect(requests.find(r=>r.bearing_type==='rolling.deep_groove_ball').cage).toBeUndefined();
+ await expect(page.locator('#cageEnabled')).not.toBeChecked();
  await page.locator('#cageEnabled').check();
  await page.locator('#cageKind').selectOption('stamping_double_half');
  await expect(page.locator('#cage-rivet_head_d_mm')).toBeVisible();

@@ -74,14 +74,33 @@ a { color: var(--accent); }
 .pill[data-state="offline"]::before { background: #b66e5c; }
 .workspace {
   display: grid;
-  grid-template-columns: minmax(335px, 360px) minmax(0, 1fr);
-  gap: 18px;
-  max-width: 1650px;
-  margin: 0 auto;
-  padding: 22px clamp(16px, 2.5vw, 38px) 30px;
+  grid-template-columns: minmax(320px, 350px) minmax(0, 1fr);
   align-items: start;
+  gap: 18px;
+  max-width: 1920px;
+  margin: 0 auto;
+  padding: 14px clamp(16px, 2.5vw, 38px) 30px;
 }
-.side, .mainpanel { min-width: 0; }
+.side, .mainpanel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.side { gap: 16px; }
+@media (min-width: 1101px) {
+  .side {
+    position: sticky;
+    top: 12px;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    padding-right: 4px;
+  }
+  .side > .panel { flex: 0 0 auto; }
+}
 .panel, .mainpanel, .pane {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -164,7 +183,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
   font-size: 11px; line-height: 1.6; white-space: pre-wrap;
 }
 .notice.error { background: #fdf5f2; border-color: #f1d9d0; color: #985a46; }
-.viewer-head, .viewer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.viewer-head { padding: 13px 17px; }
+.viewer-actions { display: flex; align-items: center; }
+.viewer-head, .viewer-actions { flex-wrap: wrap; gap: 10px; }
 .view-switch {
   display: flex; gap: 2px; padding: 3px;
   background: #eef3f5; border: 1px solid #dce5e8; border-radius: 9px;
@@ -184,16 +205,16 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 }
 body.model-expanded { overflow: hidden; }
 #modelViewer.is-expanded #viewport { height: auto; min-height: 180px; flex: 1; }
-#modelViewer.is-expanded canvas { position: absolute; inset: 0; height: 100%; }
 .view-directions {
-  position: absolute; left: 17px; top: 16px; background: #f4f8fadb; border-color: #cfdbdf;
+  position: absolute; left: 17px; top: 16px;
+  background: var(--hud-surface,#f4f8fadb); border-color: var(--hud-border,#cfdbdf);
 }
 #modelAxes { position: absolute; bottom: 9px; right: 11px; width: 80px; pointer-events: none; }
 #modelAxes line { stroke-width: 1.9; stroke-linecap: round; }
 #modelAxes text { font-size: 11px; stroke-width: .6; fill: currentColor; text-anchor: middle; dominant-baseline: middle; }
 .stage {
   position: relative;
-  min-height: 510px;
+  height: clamp(380px, calc(100dvh - 344px), 900px);
   background-color: #f0f3f4;
   background-image: radial-gradient(ellipse at 50% 42%, #ffffffed 5%, #ffffff45 60%, #bdccd54a),
                     linear-gradient(to right, #7996a719 1px, transparent 1px),
@@ -201,11 +222,25 @@ body.model-expanded { overflow: hidden; }
   background-size: cover, 34px 34px, 34px 34px;
   overflow: hidden;
 }
+.stage.studio {
+  background: radial-gradient(ellipse at 42% 29%, #3c5164, #1e2a39 58%, #111a25);
+  --hud-text: #c4d0de;
+  --hud-border: #a2c4de38;
+  --hud-surface: #131f2b9e;
+}
+.stage.studio .view-directions button { color: #c4d0de; }
+.stage.studio .view-directions button:is(:hover,[aria-pressed=true]) {
+  color: #f1fbff; background: #607b91a1;
+}
+.stage.studio #modelAxes { filter: brightness(1.8); }
+.stage.studio canvas { filter: drop-shadow(0 17px 16px #030a1675); }
 .stage canvas {
-  display: block; width: 100%; height: 510px; cursor: grab;
-  filter: drop-shadow(0 12px 12px #1e394125);
+  display: block; width: 100%; height: 100%; cursor: grab;
+  filter: drop-shadow(0 16px 14px #142b4436);
 }
 .stage canvas:active { cursor: grabbing; }
+#modelViewer [inert] { opacity: .55; }
+.stage:has(.stage-overlay:not([hidden])) canvas { cursor: default; pointer-events: none; }
 .stage-overlay {
   position: absolute; inset: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -220,10 +255,10 @@ body.model-expanded { overflow: hidden; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 15px;
   width: fit-content; max-width: calc(100% - 112px);
   padding: 9px 12px;
-  background: rgba(255,255,255,.94);
-  border: 1px solid #dfe7ea;
+  background: var(--hud-surface,#fffffff0);
+  border: 1px solid var(--hud-border,#dfe7ea);
   border-radius: 9px;
-  color: #697c87;
+  color: var(--hud-text,#586f7d);
   font-size: 11px;
   pointer-events: none;
 }
@@ -272,14 +307,6 @@ body.model-expanded { overflow: hidden; }
 }
 .downloads a:hover { color: #195458; background: #f5f9f8; text-decoration: underline; }
 .downloads a:last-child { border-bottom: 0; }
-.drawing-result { padding: 10px 0 12px; border-bottom: 1px solid #e6ecef; }
-.drawing-result:last-child { border-bottom: 0; }
-.drawing-result-title { color: #334753; font-size: 11px; margin-bottom: 7px; }
-.drawing-result img {
-  display: block; width: 100%; height: 180px; object-fit: contain;
-  background: #212830; border: 1px solid #d9e2e6; margin-bottom: 6px;
-}
-.drawing-result a { display: inline-block; padding: 0; border: 0; }
 .footnote { padding: 0 14px 12px; margin: 3px 0 0; }
 footer {
   display: flex; justify-content: space-between; gap: 16px;
@@ -290,15 +317,17 @@ footer {
 footer a { text-decoration: none; }
 footer a:hover { text-decoration: underline; }
 @media (max-width: 1100px) {
-  .workspace { grid-template-columns: 1fr; max-width: 920px; }
+  .workspace { grid-template-columns: minmax(0, 1fr); max-width: 980px; padding-top: 22px; }
   .fields, .cage-fields { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media (min-width: 701px) and (max-width: 760px) {
+  .stage { height: 510px; }
 }
 @media (max-width: 700px) {
   .top { align-items: flex-start; flex-direction: column; gap: 13px; padding: 17px; }
   .workspace { padding: 13px; gap: 13px; }
   .fields, .cage-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .stage { min-height: 390px; }
-  .stage canvas { height: 390px; }
+  .stage { height: 390px; }
   .lower { grid-template-columns: 1fr; }
   .material-legend { font-size: 10px; gap: 5px 9px; bottom: 8px; left: 8px; padding: 6px 8px; }
   #modelAxes { width: 62px; right: 6px; bottom: 4px; }
@@ -334,26 +363,7 @@ footer a:hover { text-decoration: underline; }
 @media(max-width:400px){ .scale-tools {align-items:stretch;flex-direction:column;} .scale-tools .secondary {width:100%;} }
 
 
-/* Unified 2D / 3D CAD workbench */
-.workspace {
-  width: 100%;
-  max-width: 1800px;
-  grid-template-columns: minmax(330px, 370px) minmax(0, 1fr);
-  align-items: stretch;
-}
-.side {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.mainpanel {
-  display: flex;
-  flex-direction: column;
-  min-height: 760px;
-  min-width: 0;
-  align-self: stretch;
-  background: #fff;
-}
+/* Workspaces */
 .workspace-tabs {
   display: flex;
   align-items: stretch;
@@ -423,9 +433,6 @@ footer a:hover { text-decoration: underline; }
   min-width: 0;
   width: 100%;
 }
-#modelWorkspace .viewer-head {
-  padding: 13px 17px;
-}
 #drawingWorkspace {
   padding-bottom: 15px;
 }
@@ -471,6 +478,7 @@ footer a:hover { text-decoration: underline; }
   font-weight: 750;
   letter-spacing: .13em;
 }
+.drawing-viewer-title { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .drawing-viewer-title h2 {
   margin: 0;
   color: #273944;
@@ -487,7 +495,8 @@ footer a:hover { text-decoration: underline; }
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  max-width: 100%; overflow-wrap: anywhere;
   padding: 8px 11px;
   color: #607782;
   background: #f2f6f7;
@@ -615,7 +624,7 @@ footer a:hover { text-decoration: underline; }
   display: flex;
   align-items: center;
   justify-content: center;
-  height: clamp(440px, calc(100vh - 390px), 740px);
+  height: clamp(480px, calc(100dvh - 285px), 960px);
   min-height: 440px;
   margin: 16px 18px 0;
   overflow: hidden;
@@ -694,9 +703,6 @@ body.drawing-preview-expanded {
   color: #d4e0e6;
   text-align: center;
 }
-.drawing-preview-empty[hidden] {
-  display: none !important;
-}
 .drawing-empty-mark {
   position: relative;
   display: grid;
@@ -753,18 +759,6 @@ body.drawing-preview-expanded {
   color: #94a8b3;
   font-size: 11px;
   line-height: 1.7;
-}
-.drawing-canvas-hint {
-  position: absolute;
-  right: 13px;
-  bottom: 12px;
-  padding: 6px 9px;
-  color: #b8c7cf;
-  background: rgba(12, 20, 27, .76);
-  border: 1px solid rgba(156, 179, 191, .2);
-  border-radius: 5px;
-  font-size: 9px;
-  pointer-events: none;
 }
 .drawing-meta-bar {
   display: flex;
@@ -828,28 +822,7 @@ body.drawing-preview-expanded {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
-.drawing-download-current[hidden] {
-  display: none !important;
-}
-@media (max-width: 1100px) {
-  .workspace {
-    grid-template-columns: minmax(0, 1fr);
-    max-width: 980px;
-    align-items: start;
-  }
-  .side {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-  }
-  .mainpanel {
-    min-height: 720px;
-  }
-}
 @media (max-width: 760px) {
-  .side {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .workspace-tabs {
     min-height: 68px;
     padding: 8px 9px 0;
@@ -877,9 +850,9 @@ body.drawing-preview-expanded {
     flex-direction: column;
     padding: 11px 13px;
   }
-  .drawing-sheet-tabs {
-    width: 100%;
-  }
+  .drawing-sheet-tabs { width: 100%; gap: 3px; }
+  .drawing-sheet-tab { flex: 1 0 auto; min-width: 0; padding: 8px 2px; align-items: center; }
+  .drawing-sheet-tab small, .workspace-tab small, .drawing-output-note { display: none; }
   .drawing-zoom-tools {
     align-self: flex-end;
   }
@@ -906,9 +879,6 @@ body.drawing-preview-expanded {
   .drawing-preview-stage {
     height: 390px;
     min-height: 340px;
-  }
-  .drawing-output-note {
-    white-space: normal;
   }
 }
 
@@ -944,30 +914,6 @@ body.drawing-preview-expanded {
   border-color: #efdfc5;
 }
 
-/* Standalone viewer layout: one task-specific setup pane and one large canvas.
-   This intentionally changes only presentation, never CAD parameter contents. */
-@media (min-width: 1101px) {
-  .workspace {
-    max-width: 1920px;
-    grid-template-columns: minmax(320px, 350px) minmax(0, 1fr);
-    align-items: start;
-    padding-top: 14px;
-  }
-  .side {
-    position: sticky;
-    top: 12px;
-    max-height: calc(100vh - 24px);
-    max-height: calc(100dvh - 24px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-gutter: stable;
-    padding-right: 4px;
-  }
-  .mainpanel {
-    align-self: start;
-    min-height: 0;
-  }
-}
 /* When showing a 2D drawing, show its own controls and the essential 3D
    envelope inputs. Keep the remaining inputs mounted: the drawing API still
    receives the unchanged full design specification. */
@@ -1037,39 +983,6 @@ body[data-cad-view="2d"] #parameters { grid-template-columns: repeat(2,minmax(0,
   background: #f4f7f8; border: 1px solid #d9e4ea; border-radius: 6px; font-size: .78rem;
   white-space: pre; tab-size: 4; }
 
-/* The canvas should use the viewport, not the height of a long form. */
-@media (min-width: 761px) {
-  #drawingPreviewStage {
-    height: clamp(480px, calc(100dvh - 285px), 960px);
-  }
-  #viewport {
-    height: clamp(380px, calc(100dvh - 344px), 900px);
-    min-height: 380px;
-  }
-  #viewport canvas { height: 100%; }
-}
-@media (max-width: 1100px) {
-  .workspace { align-items: start; }
-  .mainpanel { min-height: 0; align-self: start; }
-  .side { display: flex; flex-direction: column; align-items: stretch; }
-}
-@media (max-width: 760px) {
-  .side { overflow: visible; }
-  body[data-cad-view="2d"] #parameters { grid-template-columns: repeat(2,minmax(0,1fr)); }
-}
-
-/* Expanded inspection must override the normal responsive stage height. */
-#drawingPreviewStage.is-expanded {
-  height: auto;
-  min-height: 0;
-}
-
-/* The sidebar itself scrolls. Individual panels must not shrink to the
-   viewport height (default flex-shrink:1), which would clip their inputs. */
-@media (min-width: 1101px) {
-  .side > .panel { flex: 0 0 auto; }
-}
-
 /* Compact controls and feedback in the design sidebar. */
 #modelParametersPanel .panel-body { padding: 15px 16px; }
 #modelParametersPanel .fields, #modelParametersPanel .cage-fields { gap: 8px; }
@@ -1099,7 +1012,6 @@ body[data-cad-view="2d"] #parameters { grid-template-columns: repeat(2,minmax(0,
 .calculation-note > p { margin: 5px 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .optimization-model { margin-bottom: 7px; }
 .field-hint { display: block; margin: 4px 0 0; font-size: 11px; line-height: 1.5; color: var(--muted); }
-.field-hint[hidden] { display: none; }
 .field-hint.field-error, #acbCageHint { color: #994730; }
 #acbModel[aria-invalid="true"] { border-color: #c77660; }
 .optimization-weights { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }

@@ -47,11 +47,9 @@
           <div id="cagePanel">
             <div class="section-heading">保持架</div>
             <label class="switch"><input id="cageEnabled" type="checkbox"><span>包含保持架</span></label>
-            <div id="cageOptions">
+            <div id="cageOptions" hidden>
               <label class="field">保持架结构
-                <select id="cageKind" aria-label="保持架结构">
-                  <option value="stamping_double_half">双半笼 + 球兜 + 铆钉</option>
-                </select>
+                <select id="cageKind" aria-label="保持架结构"></select>
               </label>
               <div class="cage-fields" id="cageParams"></div>
               <div id="robasStampingActions" hidden>
@@ -228,7 +226,7 @@
         <div id="modelViewer">
         <div class="viewer-head">
           <div><h2>三维装配预览</h2><p id="modelLabel">尚未生成模型</p></div>
-          <div class="viewer-actions">
+          <div class="viewer-actions" inert>
             <div class="view-switch" role="group" aria-label="零件外观">
               <button type="button" data-finish="metal" aria-pressed="true">金属质感</button>
               <button type="button" data-finish="color" aria-pressed="false">工程分色</button>
@@ -240,6 +238,7 @@
           </div>
         </div>
         <div class="stage" id="viewport">
+          <canvas id="modelCanvas" aria-label="轴承三维装配"></canvas>
           <div class="view-switch view-directions" role="group" aria-label="标准视角" hidden>
             <button type="button" data-view="iso" aria-pressed="true">立体</button>
             <button type="button" data-view="front" aria-pressed="false">正视</button>
@@ -266,6 +265,10 @@
             模型将在此显示
             <span>选择轴承类型和尺寸后，点击“生成三维模型”</span>
           </div>
+          <div class="stage-overlay" id="noWebGL" hidden>
+            当前浏览器无法启用 WebGL 2
+            <span>可下载 STEP 或 STL 查看模型，二维出图仍可用。</span>
+          </div>
           <div class="material-legend" aria-label="零件颜色说明" hidden>
             <span class="legend-item"><i class="swatch outer"></i>外圈</span>
             <span class="legend-item"><i class="swatch inner"></i>内圈</span>
@@ -275,7 +278,7 @@
             <span class="legend-item"><i class="swatch rivet"></i>铆钉</span>
           </div>
         </div>
-        <div class="toolbar">
+        <div class="toolbar" inert>
           <label><input type="checkbox" id="cutaway"> 剖切视图</label>
           <label><input type="checkbox" id="transparent"> 套圈透明</label>
           <label>爆炸距离 <input id="explode" type="range" min="0" max="100" value="0"><output id="explodeValue" for="explode">0%</output></label>
@@ -301,7 +304,7 @@
           <div class="drawing-viewer-title">
             <span class="drawing-eyebrow">ROBAS · ORIGINAL DWG TEMPLATE</span>
             <h2>二维工程图预览</h2>
-            <p id="drawingWorkspaceSubtitle">生成图纸后，在这里查看四张原版模板图纸。</p>
+            <p id="drawingWorkspaceSubtitle">生成后可切换图纸、检查标注并下载 DXF。</p>
             <p id="drawingDesignVersion" class="hint"></p>
           </div>
           <div class="drawing-head-status" id="drawingWorkspaceStatus" role="status" aria-live="polite">
@@ -331,7 +334,6 @@
           </div>
           <img id="drawingPreviewImage" alt="原版 DWG 模板 SVG 预览" hidden draggable="false">
           <button id="drawingExpandClose" class="drawing-expand-close" type="button" hidden>退出大图 (Esc)</button>
-          <div class="drawing-canvas-hint" id="drawingCanvasHint" hidden>整图适应 · 滚轮缩放 · 放大后拖动平移</div>
         </div>
 
         <div class="drawing-meta-bar">
@@ -342,7 +344,7 @@
             <span id="drawingSheetDiagnostics" class="drawing-sheet-diagnostics" role="status" aria-live="polite"></span>
           </div>
           <div class="drawing-meta-actions">
-            <span class="drawing-output-note">SVG 网页预览 · DXF 原始交付</span>
+            <span class="drawing-output-note">滚轮缩放 · 放大后拖动平移</span>
             <a id="drawingDownloadCurrent" class="drawing-download-current" href="#" hidden>下载当前 DXF <span aria-hidden="true">↓</span></a>
           </div>
         </div>

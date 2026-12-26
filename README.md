@@ -27,7 +27,13 @@ python -m bearing_cad.api --port 8090 --static dist
 
 如果 `bearing-cad-v2` 环境已经存在，则跳过首次 `conda env create`（必要时显式更新依赖，避免覆盖现有环境）。
 
-然后访问 **http://127.0.0.1:8090/rolling.html**，选择轴承类型、构型和可选保持架，输入几何参数，点击“生成三维模型”。查看器可以切换金属质感、工程分色和立体、正视、侧视三个视角。点击“展开”可放大工作区，按 Esc 返回。剖切显示带剖面线的套圈和保持架，保留剖切侧的完整滚动体。套圈透明、爆炸距离、材质和零件显隐只影响预览。爆炸路径用于分辨零件，未校核实际拆装顺序。
+然后访问 **http://127.0.0.1:8090/rolling.html**，选择轴承类型、构型和可选保持架，输入几何参数，点击“生成三维模型”。
+
+- **金属质感**使用深色背景，突出套圈端面、滚动体和保持架。高光、车削纹理和色调仅用于展示，不代表实际倒角、表面粗糙度或材料牌号。
+- **工程分色**使用浅色背景，便于检查零件位置。可切换立体、正视和侧视，点击“展开”放大工作区，按 Esc 返回。
+- 剖切显示带剖面线的套圈和保持架，保留剖切侧的完整滚动体。套圈透明、爆炸距离、材质和零件显隐只影响预览。爆炸路径用于分辨零件，未校核实际拆装顺序。
+
+三维预览需要 WebGL 2。生成成功后，支持 WebGL 2 的浏览器才会加载三维查看器和预览网格。在没有 WebGL 2 的环境中，仍可下载模型和使用已配置的二维出图功能。
 
 成果区可下载 `bearing_assembly.step`、STL、`design_snapshot.json`、`artifact_manifest.json` 和 `geometry_quality.json`。
 
@@ -47,7 +53,7 @@ python -m bearing_cad.api --port 8090 --static dist
 
 当前仓库已包含独立的 `bridge/cadimport` 桥接源码，沿用 RoBAS 原始 `CADImage`/`EntityType.Text`/`CADText.Text`/`CADtoDXF.SaveToFile` 链路。它只提交源码，不包含商业 DLL、DWG、SQLite 或字体；这些资源必须从原始完整项目或受授权的本机目录提供。真实 Windows 编译、DWG→DXF 冒烟和第三方 CAD 打开仍需现场执行，故**不能宣称已通过 12 张图纸端到端验收**。
 
-二维预览由 `ezdxf` 将最终交付的 DXF 渲染为 SVG。安装 `requirements-cad.txt` 时会同时安装 SVG 渲染所需的 Pillow。NU、NJ、NF、NUP 在 CADImport 导出后还会整理已核对的模板标注层并回读检查，详见 [圆柱滚子模板说明](docs/robas-local-deployment.md#圆柱滚子标注图层)。
+二维预览由 `ezdxf` 将最终交付的 DXF 渲染为 SVG。通常每套图纸含总装、外圈、内圈和保持架，NUP 另含第 5 张挡圈图。安装 `requirements-cad.txt` 时会同时安装 SVG 渲染所需的 Pillow。NU、NJ、NF、NUP 在 CADImport 导出后还会整理已核对的模板标注层并回读检查，详见 [圆柱滚子模板说明](docs/robas-local-deployment.md#圆柱滚子标注图层)。
 
 桥接验收通过后，在原有命令后增加两个本地参数：
 

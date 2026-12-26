@@ -1,9 +1,11 @@
-// Original RoBAS DWG four-sheet actions and the dedicated 2D preview workspace.
+// RoBAS DWG export and the 2D preview workspace.
 export function initDrawingWorkbench(getDesign, getCadHash) {
   const $ = name => document.getElementById(name);
   const button = $('generate2d');
   const status = $('drawingStatus');
   const workspaceStatus = $('drawingWorkspaceStatus');
+  const subtitle = $('drawingWorkspaceSubtitle');
+  const initialSubtitle = subtitle.textContent;
   const tabs = $('drawingSheetTabs');
   const previewStage = $('drawingPreviewStage');
   const previewImage = $('drawingPreviewImage');
@@ -42,17 +44,13 @@ export function initDrawingWorkbench(getDesign, getCadHash) {
   }
 
   function update(message, error = false) {
-    status.textContent = message;
+    const available = online && supported();
+    if (online && !available && !busy) message = '当前 RoBAS 原版模板暂不支持所选轴承构型';
+    status.textContent = workspaceStatus.textContent = message;
     status.classList.toggle('error', error);
-    workspaceStatus.textContent = message;
     workspaceStatus.classList.toggle('is-error', error);
-    workspaceStatus.classList.toggle('is-ready', !error && message.startsWith('已按原版模板生成'));
-    button.disabled = !online || !supported() || busy;
-    if (online && !supported() && !busy) {
-      const hint = '当前 RoBAS 原版模板暂不支持所选轴承构型';
-      status.textContent = hint;
-      workspaceStatus.textContent = hint;
-    }
+    workspaceStatus.classList.toggle('is-ready', !error && sheets.length > 0);
+    button.disabled = !available || busy;
   }
 
   function setWorkspace(name) {
@@ -76,7 +74,6 @@ export function initDrawingWorkbench(getDesign, getCadHash) {
     $('drawingPreviewEmptyText').textContent = message;
     previewEmpty.hidden = false;
     previewImage.hidden = true;
-    $('drawingCanvasHint').hidden = true;
   }
 
   function resetZoom() {
@@ -112,7 +109,6 @@ export function initDrawingWorkbench(getDesign, getCadHash) {
     previewImage.style.transform = 'translate3d(' + panX + 'px,' + panY + 'px,0) scale(' + zoom + ')';
     $('drawingZoomLabel').textContent = Math.round(zoom * 100) + '%';
     previewStage.classList.toggle('is-zoomed', zoom > 1.001);
-    $('drawingCanvasHint').hidden = !activeSheet;
   }
 
   function changeZoom(factor) {
@@ -145,7 +141,7 @@ export function initDrawingWorkbench(getDesign, getCadHash) {
     previewImage.removeAttribute('src');
     setPreviewEmpty('暂无二维图纸', '请在左侧填写轴承图纸参数，然后生成原版模板二维图纸。');
     $('drawingTabCount').textContent = '尚未生成';
-    $('drawingWorkspaceSubtitle').textContent = '生成图纸后，在这里查看四张原版模板图纸。';
+    subtitle.textContent = initialSubtitle;
     $('drawingSheetTitle').textContent = '尚未选择图纸';
     $('drawingSheetFile').textContent = '生成后显示 DXF 文件名';
     $('drawingSheetDiagnostics').textContent = '';
@@ -164,10 +160,6 @@ export function initDrawingWorkbench(getDesign, getCadHash) {
       throw new Error(label + '地址不是本地 CAD 服务地址');
     }
     return url.href;
-  }
-
-  function titleFor(sheet) {
-    return sheetTitles[sheet.view] || sheet.view || sheet.file;
   }
 
   function activateSheet(key) {
@@ -214,7 +206,6 @@ export function initDrawingWorkbench(getDesign, getCadHash) {
     previewImage.onload = () => {
       previewEmpty.hidden = true;
       previewImage.hidden = false;
-      $('drawingCanvasHint').hidden = false;
       applyTransform();
     };
     previewImage.onerror = () => {
@@ -227,25 +218,16 @@ export function initDrawingWorkbench(getDesign, getCadHash) {
   }
 
   function renderSheets(manifest, fileUrls) {
-    if (!Array.isArray(manifest.sheets) || ![4,5].includes(manifest.sheets.length)) {
-      throw new Error('出图结果不完整：预期四张图纸，NUP 为五张');
-    }
-    if (manifest.sheets.length === 5 &&
-        !(manifest.bearing_type === 'rolling.cylindrical_roller' && manifest.configuration === 'NUP')) {
-      throw new Error('只有 NUP 构型允许附加活动挡圈图');
-    }
-    const seen = new Set();
-    sheets = manifest.sheets.map(sheet => {
-      if (!sheet || typeof sheet.file !== 'string' || !sheet.file) {
-        throw new Error('图纸成果清单包含无效文件项');
-      }
-      const key = String(sheet.view || sheet.file);
-      if (seen.has(key)) throw new Error('图纸成果清单包含重复视图');
-      seen.add(key);
+    const views = Object.keys(sheetTitles).filter(view => view !== 'loose_rib' || manifest.configuration === 'NUP');
+    if (!Array.isArray(manifest.sheets) || manifest.sheets.length !== views.length)
+      throw new Error('出图结果不完整，应有 ' + views.length + ' 张图纸');
+    sheets = manifest.sheets.map((sheet, index) => {
+      const key = views[index];
+      if (sheet?.view !== key || sheet.file !== key + '.dxf' || sheet.preview_file !== key + '.svg')
+        throw new Error('图纸清单与预期视图不符，请检查' + sheetTitles[key]);
       return {
         key,
-        view: String(sheet.view || ''),
-        title: titleFor(sheet),
+        title: sheetTitles[key],
         file: sheet.file,
         downloadUrl: localAssetUrl(fileUrls?.[sheet.file], sheet.file),
         previewUrl: localAssetUrl(fileUrls?.[sheet.preview_file], sheet.file + ' SVG 预览'),
@@ -274,38 +256,21 @@ export function initDrawingWorkbench(getDesign, getCadHash) {
     $('drawingTabCount').textContent = String(sheets.length) + ' 张已生成';
     const templateBlank = manifest.unfilled_template_variable_count;
     const unusedBlank = manifest.unfilled_database_unused_count;
-    $('drawingWorkspaceSubtitle').textContent = Number.isInteger(templateBlank) && Number.isInteger(unusedBlank)
-      ? '模板实际命中空变量 ' + templateBlank + ' 项 · 数据库未使用空变量 ' + unusedBlank +
-        ' 项。图纸内容仍需人工校核。'
-      : '已生成 ' + sheets.length + ' 张原版资源图纸。选择上方图纸标签切换预览。';
-    if (Array.isArray(manifest.standard_lookup_warnings) && manifest.standard_lookup_warnings.length) {
-      $('drawingWorkspaceSubtitle').textContent +=
-        ' · ' + manifest.standard_lookup_warnings.length + ' 项标准表查询未得到有效结果';
-    }
-    if (manifest.drawing_model_consistency?.warnings?.length) {
-      $('drawingWorkspaceSubtitle').textContent +=
-        ' · 型号/尺寸来源尚未完整核实，须审图';
-    }
-    const sourceWarnings = manifest.legacy_design_evidence?.warnings;
-    if (Array.isArray(sourceWarnings) && sourceWarnings.length) {
-      $('drawingWorkspaceSubtitle').textContent +=
-        ' · 原版设计来源诊断 ' + sourceWarnings.length + ' 项';
-    }
-    if (manifest.legacy_input_override_evidence?.source_value_disagreement_keys?.length) {
-      $('drawingWorkspaceSubtitle').textContent +=
-        ' · 人工提供值与自动源值有差异，须复核';
-    }
-    if (manifest.source_conflict_template_variable_count > 0) {
-      $('drawingWorkspaceSubtitle').textContent +=
-        ' · 重复变量来源冲突 ' + manifest.source_conflict_template_variable_count + ' 项';
-    }
-    if (manifest.suspected_unmapped_template_text_occurrences > 0) {
-      $('drawingWorkspaceSubtitle').textContent +=
-        ' · 疑似残留占位文字 ' + manifest.suspected_unmapped_template_text_occurrences + ' 处';
-    }
-    $('drawingWorkspaceStatus').textContent = '已生成 ' + sheets.length + ' 张 DXF';
-    $('drawingWorkspaceStatus').classList.remove('is-error');
-    $('drawingWorkspaceStatus').classList.add('is-ready');
+    const notes = [Number.isInteger(templateBlank) && Number.isInteger(unusedBlank)
+      ? '模板实际命中空变量 ' + templateBlank + ' 项 · 数据库未使用空变量 ' + unusedBlank + ' 项。图纸内容仍需人工校核。'
+      : '选择图纸标签切换预览。'];
+    const lookups = manifest.standard_lookup_warnings?.length;
+    const sourceWarnings = manifest.legacy_design_evidence?.warnings?.length;
+    if (lookups) notes.push(lookups + ' 项标准表查询未得到有效结果');
+    if (manifest.drawing_model_consistency?.warnings?.length) notes.push('型号/尺寸来源尚未完整核实，须审图');
+    if (sourceWarnings) notes.push('原版设计来源诊断 ' + sourceWarnings + ' 项');
+    if (manifest.legacy_input_override_evidence?.source_value_disagreement_keys?.length)
+      notes.push('人工提供值与自动源值有差异，须复核');
+    if (manifest.source_conflict_template_variable_count > 0)
+      notes.push('重复变量来源冲突 ' + manifest.source_conflict_template_variable_count + ' 项');
+    if (manifest.suspected_unmapped_template_text_occurrences > 0)
+      notes.push('疑似残留占位文字 ' + manifest.suspected_unmapped_template_text_occurrences + ' 处');
+    subtitle.textContent = notes.join(' · ');
     activateSheet(sheets[0].key);
   }
 
@@ -323,7 +288,9 @@ export function initDrawingWorkbench(getDesign, getCadHash) {
   function updateVersion() {
     const cadHash = getCadHash();
     const relation = !cadHash ? '尚无成功的三维作业可比对' : cadHash === drawingHash ? '与当前三维作业使用同一设计快照' : '与当前三维作业设计版本不同';
-    $('drawingDesignVersion').textContent = drawingHash ? relation + ' · SHA-256 ' + drawingHash : '';
+    const version = $('drawingDesignVersion');
+    version.textContent = drawingHash ? relation + ' · SHA-256 ' + drawingHash.slice(0, 16) + '…' : '';
+    version.title = drawingHash || '';
   }
 
   async function refresh() {
@@ -393,14 +360,16 @@ export function initDrawingWorkbench(getDesign, getCadHash) {
       if (!manifestResponse.ok) throw new Error('DXF 成果清单不可用');
       const results = await manifestResponse.json();
       if (sequence !== generation) return;
-      if (results.manifest?.request_hash !== reply.request_hash) {
-        throw new Error('成果参数不一致');
+      const manifest = results.manifest;
+      if (manifest?.request_hash !== reply.request_hash || manifest.bearing_type !== design.bearing_type ||
+          (manifest.configuration ?? null) !== (design.parameters.configuration ?? null)) {
+        throw new Error('图纸清单与提交的轴承类型、构型或参数不一致');
       }
-      renderSheets(results.manifest, results.file_urls || {});
+      renderSheets(manifest, results.file_urls);
       drawingHash = reply.request_hash;
       updateVersion();
       setWorkspace('drawing');
-      update('已按原版模板生成 ' + sheets.length + ' 张 DXF（未作制造批准；非 N 圆柱图组需人工审核）');
+      update('已生成 ' + sheets.length + ' 张 DXF，须人工审图');
     } catch (error) {
       if (sequence === generation && error.name !== 'AbortError') {
         clearResults();

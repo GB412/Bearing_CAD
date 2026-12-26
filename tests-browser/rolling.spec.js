@@ -1,7 +1,6 @@
 import {test, expect} from '@playwright/test';
 const stl = ['solid stub','facet normal 0 0 1',' outer loop','  vertex 0 0 0','  vertex 1 0 0','  vertex 0 1 0',' endloop','endfacet','endsolid stub'].join('\n');
-test('rolling workbench expands STL prototypes and handles changes',async({page})=>{
- const errors=[];page.on('pageerror',e=>errors.push(e.message));
+test.beforeEach(async({page})=>{
  await page.route('**/api/v2/cad/**',async route=>{
   const path=new URL(route.request().url()).pathname;
   const id='a'.repeat(32),base='/api/v2/cad/artifacts/'+id;
@@ -19,10 +18,16 @@ test('rolling workbench expands STL prototypes and handles changes',async({page}
   }
   return route.fulfill({status:404,json:{error:{message:'not found'}}});
  });
+});
+
+test('rolling workbench expands STL prototypes and handles changes',async({page})=>{
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ page.on('console',m=>{if(m.type()==='error' && /THREE|GLSL|shader/i.test(m.text()))errors.push(m.text());});
  await page.goto('/rolling.html');
  await expect(page.locator('#generate')).toBeEnabled();
  await page.locator('#generate').click();
  await expect.poll(()=>page.evaluate(()=>window.rollingViewerSnapshot?.().instances.length)).toBe(14);
+ await expect(page.locator('#viewport')).toHaveClass(/studio/);
  const before=await page.evaluate(()=>window.rollingViewerSnapshot());
  expect(before.instances.filter(p=>p.role==='rolling_element')).toHaveLength(11);
  // CAD roles are visibly distinguished and the part tree swatches match
@@ -41,6 +46,7 @@ test('rolling workbench expands STL prototypes and handles changes',async({page}
  const snapshot=()=>page.evaluate(()=>window.rollingViewerSnapshot());
  expect(before.finish).toBe('metal');
  await page.locator('[data-finish="color"]').click();
+ await expect(page.locator('#viewport')).not.toHaveClass(/studio/);
  const colored=await snapshot();
  expect(colored.instances[0].color).not.toBe(before.instances[0].color);
  expect(colored.instances.map(p=>p.position)).toEqual(before.instances.map(p=>p.position));
@@ -73,8 +79,31 @@ test('rolling workbench expands STL prototypes and handles changes',async({page}
  await page.locator('#explode').fill('0');
  expect((await snapshot()).instances.map(p=>p.position)).toEqual(before.instances.map(p=>p.position));
  expect((await snapshot()).requestHash).toBe(before.requestHash);
+ await page.locator('#explode').fill('75');
  await page.locator('#param-bore_d_mm').fill('42');
+ await expect(page.locator('#transparent')).not.toBeChecked();
+ await expect(page.locator('#explode')).toHaveValue('0');
+ await expect(page.locator('#explodeValue')).toHaveText('0%');
  await expect.poll(()=>page.evaluate(()=>window.rollingViewerSnapshot().instances.length)).toBe(0);
  await expect(page.locator('.material-legend')).toBeHidden();
  expect(errors).toEqual([]);
+});
+
+test('no WebGL keeps CAD downloads and drawing tabs available without fetching STL previews',async({page})=>{
+ const previews=[];
+ page.on('request',request=>{if(request.url().endsWith('.stl'))previews.push(request.url());});
+ await page.addInitScript(()=>{
+  const getContext=HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext=function(type,...args){
+   return type==='webgl2'?null:getContext.call(this,type,...args);
+  };
+ });
+ await page.goto('/rolling.html');
+ await page.locator('#generate').click();
+ await expect(page.locator('#noWebGL')).toBeVisible();
+ await expect(page.locator('#downloads a')).toHaveCount(4);
+ await expect(page.locator('#quality')).toContainText('CAD 几何已检查');
+ await page.locator('#workspace2dTab').click();
+ await expect(page.locator('#drawingWorkspace')).toBeVisible();
+ expect(previews).toEqual([]);
 });

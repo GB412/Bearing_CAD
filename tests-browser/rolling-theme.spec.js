@@ -30,6 +30,9 @@ test('parameter editor and viewer remain usable at narrow widths',async({page})=
  await page.setViewportSize({width:390,height:844});
  await page.goto('/rolling.html');
  await expect(page.locator('#bearingType')).toBeVisible();
+ await expect(page.locator('#cageEnabled')).not.toBeChecked();
+ await expect(page.locator('#cageOptions')).toBeHidden();
+ await page.locator('#cageEnabled').check();
  await expect(page.locator('#cageKind')).toBeVisible();
  await expect(page.locator('#viewport')).toBeVisible();
  const dimensions=await page.evaluate(()=>({

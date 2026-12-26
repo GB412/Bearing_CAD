@@ -66,6 +66,7 @@ test('2D drawing generation opens the large preview workspace and supports sheet
     if (path === manifestUrl) {
       return route.fulfill({json: {
         manifest: {
+          bearing_type: 'rolling.deep_groove_ball', configuration: null,
           request_hash: 'd'.repeat(64),
           unfilled_template_variable_count: 2,
           unfilled_database_unused_count: 54,
@@ -187,6 +188,7 @@ test('2D drawing generation opens the large preview workspace and supports sheet
 test('NUP source template composition exposes fifth detachable rib DXF', async ({page}) => {
   const job='f'.repeat(32), hash='d'.repeat(64);
   const manifestUrl='/api/v2/cad/drawings/'+job;
+  let configuration='NUP';
   const views=['assembly','outer_ring','inner_ring','cage','loose_rib'];
   const sheets=views.map(view=>({view,file:view+'.dxf',preview_file:view+'.svg'}));
   const urls=Object.fromEntries(views.flatMap(view=>[
@@ -208,7 +210,7 @@ test('NUP source template composition exposes fifth detachable rib DXF', async (
     }
     if(path===manifestUrl)return route.fulfill({json:{manifest:{
       schema_version:'robas.drawing.bundle.v1',request_hash:hash,
-      bearing_type:'rolling.cylindrical_roller',configuration:'NUP',
+      bearing_type:'rolling.cylindrical_roller',configuration,
       sheets},file_urls:urls}});
     if(path.endsWith('.svg'))return route.fulfill({contentType:'image/svg+xml',body:drawingSvg});
     return route.fulfill({status:404,json:{}});
@@ -224,6 +226,21 @@ test('NUP source template composition exposes fifth detachable rib DXF', async (
   await page.locator('#drawingSheetTabs [data-sheet-key="loose_rib"]').click();
   await expect(page.locator('#drawingSheetTitle')).toHaveText('活动挡圈图');
   await expect(page.locator('#drawingDownloadCurrent')).toHaveAttribute('download','loose_rib.dxf');
+  await page.setViewportSize({width:390,height:844});
+  for(const selector of ['#drawingSheetTabs','.drawing-viewer-title']){
+    const overflow=await page.locator(selector).evaluate(el=>el.scrollWidth-el.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  }
+  sheets.pop();
+  await page.locator('#generate2d').click();
+  await expect(page.locator('#drawingWorkspaceStatus')).toContainText('应有 5 张图纸');
+  await expect(page.locator('#drawingSheetTabs [role="tab"]')).toHaveCount(0);
+  await expect(page.locator('#drawingDownloadCurrent')).toBeHidden();
+  // A mismatched four-sheet manifest must not make a missing NUP rib look valid.
+  configuration='NU';
+  await page.locator('#generate2d').click();
+  await expect(page.locator('#drawingWorkspaceStatus')).toContainText('构型或参数不一致');
+  await expect(page.locator('#drawingSheetTabs [role="tab"]')).toHaveCount(0);
 });
 
 test('standalone desktop viewer uses an independent parameter scroller and a non-stretched CAD canvas',async({page})=>{

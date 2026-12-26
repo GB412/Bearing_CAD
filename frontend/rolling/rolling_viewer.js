@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import metalShader from './bearing_surface.glsl?raw';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -7,84 +9,60 @@ const axis = new THREE.Vector3(0, 0, 1);
 const cut = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
 const isRing = id => ['outer_ring', 'inner_ring', 'loose_rib'].includes(id);
 const palette = {
-  inner_ring:  ['inner', '#8e9ca9'],
-  outer_ring:  ['outer', '#b3bdc5'],
+  inner_ring:  ['inner', '#91a1b0'],
+  outer_ring:  ['outer', '#adb8c2'],
   rolling_element: ['rolling', '#ced4d9'],
-  cage:        ['cage', '#c69856'],
-  cage_upper:  ['cage-upper', '#d6aa6b'],
+  cage:        ['cage', '#c69254'],
+  cage_upper:  ['cage-upper', '#c9955a'],
   cage_lower:  ['cage-lower', '#ae7e45'],
   loose_rib:   ['rib', '#8496a2'],
   rivet:       ['rivet', '#d5dbdd'],
 };
 
-// A local HDR studio with broad strip lights and dark flags. The contrasting
-// bands give both cylindrical and spherical faces a readable reflection.
-function studioLighting(renderer) {
-  const w = 512, h = w / 2;
-  const pixels = new Uint16Array(w * h * 4);
-  const half = THREE.DataUtils.toHalfFloat;
-  for (let j = 0; j < h; j++) {
-    const latitude = Math.PI * ((j + .5) / h - .5);
-    const y = Math.sin(latitude), r = Math.cos(latitude);
-    for (let i = 0; i < w; i++) {
-      const a = 2 * Math.PI * ((i + .5) / w - .5);
-      const x = r * Math.cos(a), z = r * Math.sin(a);
-      const slope = y + x * .23;
-      let light = .025 + .07 * (y + 1);
-      if (slope > .34 && slope < .76) light += 2.25;
-      if (slope > -.67 && slope < -.51) light += .95;
-      if (z > .34 && x < -.22 && x > -.78 && y > -.42) light += .87;
-      if (x > .8 && y < .15) light += 2.4;
-      if (z < -.6 && y > -.12 && y < -.02) light += 2.5;
-      if (y < -.86) light += .37;
-      const k = 4 * (j * w + i);
-      pixels[k] = half(light * .89);
-      pixels[k+1] = half(light * .96);
-      pixels[k+2] = half(light + .016);
-      pixels[k+3] = half(1);
-    }
-  }
-  const texture = new THREE.DataTexture(pixels, w, h, THREE.RGBAFormat, THREE.HalfFloatType);
-  texture.mapping = THREE.EquirectangularReflectionMapping;
-  texture.needsUpdate = true;
-  const generator = new THREE.PMREMGenerator(renderer);
-  const target = generator.fromEquirectangular(texture);
-  generator.dispose();
-  texture.dispose();
-  return target.texture;
-}
-
-// Smooth the STL once per prototype. The satin finish follows the turned
-// faces, with an axial tangent along the bore and cylindrical wall.
-function prepareGeometry(id, geometry) {
-  toCreasedNormals(geometry, Math.PI / 9);
+// A single material per STL prototype, including repeated balls and rivets.
+function surfaceMaterial(id, geometry) {
+  const ball = id === 'ball';
+  const turned = isRing(id) || id === 'roller' || id === 'cage';
+  if (!ball) toCreasedNormals(geometry, Math.PI / 9);
   geometry.computeBoundingBox();
-  const {position, normal} = geometry.attributes;
-  if (!isRing(id)) return;
-  const tangent = new THREE.BufferAttribute(new Float32Array(4 * position.count), 4);
-  const shading = new THREE.BufferAttribute(new Float32Array(3 * position.count), 3);
-  for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i), y = position.getY(i);
-    const r = Math.hypot(x, y);
-    shading.setXYZ(i, 1, 1, 1);
-    if (!r) {
-      tangent.setXYZW(i, 1, 0, 0, 1);
-      continue;
+  const {min, max} = geometry.boundingBox;
+  const {position} = geometry.attributes;
+  // Measure the two end annuli, including asymmetric shoulders and loose ribs.
+  const rims = [max.x, 0, max.x, 0];
+  if (turned) {
+    for (let i = 0; i < position.count; i++) {
+      const z = position.getZ(i);
+      if (z !== min.z && z !== max.z) continue;
+      const r = Math.hypot(position.getX(i), position.getY(i));
+      const k = z === min.z ? 0 : 2;
+      rims[k] = Math.min(rims[k], r);
+      rims[k+1] = Math.max(rims[k+1], r);
     }
-    // Remove the small tangential normal error from irregular triangulation.
-    const radial = (normal.getX(i) * x + normal.getY(i) * y) / r;
-    normal.setXYZ(i, x * radial / r, y * radial / r, normal.getZ(i));
-    const nz = normal.getZ(i);
-    if (Math.abs(nz) > .999) tangent.setXYZW(i, -y / r, x / r, 0, 1);
-    else tangent.setXYZW(i, -nz * x / r, -nz * y / r, radial, 1);
-    // Mild cavity shading on recessed raceways, independent of model size.
-    const facingRace = id === 'outer_ring' ? -radial : radial;
-    const shade = 1 - .7 * Math.max(0, facingRace) ** 2;
-    shading.setXYZ(i, shade, shade, shade);
   }
-  geometry.normalizeNormals();
-  geometry.setAttribute('tangent', tangent);
-  geometry.setAttribute('color', shading);
+  const faceWidth = Math.min(rims[1] - rims[0], rims[3] - rims[2]);
+  const edge = Math.min(max.x * .023, (max.z - min.z) * .08, faceWidth * .16);
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      tint: {value: new THREE.Color()}, opacity: {value: 1}, metal: {value: true},
+      ball: {value: ball}, turned: {value: turned}, assembled: {value: 1},
+      recess: {value: id === 'outer_ring' ? -1 : id === 'inner_ring' ? 1 : 0},
+      ends: {value: [min.z, max.z]}, rims: {value: rims},
+      edge: {value: Math.max(.0001, edge)},
+    },
+    clipping: true,
+    vertexShader: `
+      #include <clipping_planes_pars_vertex>
+      varying vec3 local, surface, eye;
+      void main() {
+        vec4 mvPosition = modelViewMatrix * vec4(position,1.);
+        local = position;
+        surface = normal;
+        eye = -mvPosition.xyz;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <clipping_planes_vertex>
+      }`,
+    fragmentShader: metalShader,
+  });
 }
 
 // Each ring is drawn into the stencil independently. The cut face follows
@@ -133,25 +111,8 @@ function hatchPattern() {
   return texture;
 }
 
-// These are presentation offsets, not additional transforms in the STEP.
-// Separate the races before spreading the rolling elements radially.
-function explodedOffset(id, role, t, diameter, width, windowTravel) {
-  const axial = Math.max(width * 2.25, diameter * .55);
-  const ring = Math.min(t / .4, 1) * axial;
-  // A window cage releases radially. The two halves of a pressed cage
-  // separate axially before the balls and rivets move out.
-  const cage = (windowTravel ? THREE.MathUtils.smoothstep(t, .7, 1)
-    : THREE.MathUtils.smoothstep(t, .19, .57)) * axial * .51;
-  const radial = windowTravel ? THREE.MathUtils.smoothstep(t, .4, .7) * windowTravel
-    : THREE.MathUtils.smoothstep(t, .57, 1) * diameter * .095;
-  if (id === 'loose_rib') return [0, ring * 1.58];
-  if (id === 'outer_ring') return [0, ring];
-  if (id === 'inner_ring') return [0, -ring];
-  if (role === 'rolling_element' || id === 'rivet') return [radial, 0];
-  return [0, id === 'cage_lower' ? -cage : cage];
-}
-
-export function createRollingViewer() {
+export function createRollingViewer(context) {
+  const loader = new STLLoader();
   const stage = $('viewport');
   const legend = stage.querySelector('.material-legend');
   const directions = stage.querySelector('.view-directions');
@@ -159,18 +120,13 @@ export function createRollingViewer() {
   const perspective = new THREE.PerspectiveCamera(25, 1, .1, 5000);
   const orthographic = new THREE.OrthographicCamera(-1, 1, 1, -1);
   let camera = perspective;
-  const renderer = new THREE.WebGLRenderer({antialias: true, alpha: true, stencil: true});
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = .99;
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  const renderer = new THREE.WebGLRenderer({canvas: context.canvas, context});
+  renderer.setPixelRatio(THREE.MathUtils.clamp(devicePixelRatio, 1.5, 2));
   renderer.localClippingEnabled = true;
-  stage.prepend(renderer.domElement);
   const controls = new OrbitControls(camera, renderer.domElement);
-  const key = new THREE.DirectionalLight('#fff9ef', 1.75);
-  key.position.set(-4, 6, 5);
-  const rim = new THREE.DirectionalLight('#d8eeff', 2.2);
-  rim.position.set(3, 3, -4);
-  scene.add(key, rim, new THREE.HemisphereLight('#ffffff', '#a4b9d3', .86));
+  const finishes = document.querySelectorAll('[data-finish]');
+  const tools = document.querySelectorAll('#modelViewer .toolbar, #modelViewer .viewer-actions');
+  let surfaces = new Map();
   const hatch = hatchPattern();
   const items = [];
   let finish = 'metal', view = 'iso', diameter = 1, width = 1, windowTravel = 0, frame = null;
@@ -212,11 +168,13 @@ export function createRollingViewer() {
       controls.object = camera;
     }
     const exploded = Number($('explode').value) / 100;
+    // A longer lens keeps the near and far rings comparable when exploded.
+    perspective.fov = 26 - 16 * exploded;
     const dir = view === 'free' ? camera.position.clone().sub(controls.target)
       : view === 'front' ? axis.clone()
       : view === 'side' ? new THREE.Vector3(1, 0, 0)
-      : $('cutaway').checked ? new THREE.Vector3(1, .2, .53)
-      : new THREE.Vector3(.62 + 1.4 * exploded, .38, 1);
+      : $('cutaway').checked ? new THREE.Vector3(1, .35, .80)
+      : new THREE.Vector3(.67 + 2.62 * exploded, .44 + .48 * exploded, 1);
     dir.normalize();
     let lo = Infinity, hi = -Infinity, radius = 0;
     for (const {mesh} of items) {
@@ -236,7 +194,7 @@ export function createRollingViewer() {
     let distance = 0;
     for (const unit of [right, up]) {
       const aspect = unit === right ? perspective.aspect : 1;
-      const margin = unit === right ? .88 : (stage.clientHeight < 450 ? .69 : .8);
+      const margin = unit === right ? .88 : (stage.clientHeight < 450 && perspective.aspect < 1.5 ? .72 : .83);
       for (const sign of [-1, 1]) {
         const n = camera.isOrthographicCamera ? new THREE.Vector3() : dir.clone();
         n.addScaledVector(unit, sign / (tangent * margin * aspect));
@@ -252,6 +210,8 @@ export function createRollingViewer() {
       distance = 2 * Math.max(diameter, hi - lo);
     }
     controls.target.set(0, 0, (hi + lo) / 2);
+    // Recenter just the visible half horizontally in section view.
+    if ($('cutaway').checked) controls.target.addScaledVector(right, -.46 * radius * right.x);
     camera.position.copy(controls.target).addScaledVector(dir, distance || 1);
     camera.near = Math.max(.001, diameter / 1000);
     camera.far = Math.max(distance, diameter) * 20;
@@ -276,30 +236,28 @@ export function createRollingViewer() {
   function applyFinish() {
     const style = getComputedStyle(document.documentElement);
     const metal = finish === 'metal';
-    for (const b of document.querySelectorAll('[data-finish]'))
+    stage.classList.toggle('studio', metal && items.length > 0);
+    for (const b of finishes)
       b.setAttribute('aria-pressed', String(b.dataset.finish === finish));
-    for (const item of items) {
-      const {id, role, mesh} = item;
-      const [swatch, tint] = palette[id] ?? palette[role] ?? ['default', '#aabbcc'];
-      const material = mesh.material;
-      item.color = metal ? tint : style.getPropertyValue('--part-' + swatch).trim();
-      material.color.set(item.color);
-      material.metalness = metal ? (role === 'rolling_element' ? .98 : .91) : .27;
-      material.roughness = metal ? (role === 'rolling_element' ? .18 : isRing(id) ? .24 : .34) : .48;
-      if (isRing(id)) material.anisotropy = metal ? .58 : 0;
-      material.needsUpdate = true;
+    for (const el of legend.children) el.hidden = true;
+    for (const [id, part] of surfaces) {
+      const [swatch, tint] = palette[id] ?? palette[part.role] ?? ['default', '#aabbcc'];
+      part.color = metal ? tint : style.getPropertyValue('--part-' + swatch).trim();
+      part.material.uniforms.tint.value.set(part.color);
+      part.material.uniforms.metal.value = metal;
       const symbol = legend.querySelector('.swatch.' + swatch.split('-')[0]);
       if (symbol) {
         symbol.parentElement.hidden = false;
-        symbol.style.backgroundColor = item.color;
+        symbol.style.backgroundColor = part.color;
       }
-      if (item.swatch) item.swatch.style.backgroundColor = item.color;
+    }
+    for (const item of items) {
+      if (item.swatch) item.swatch.style.backgroundColor = item.surface.color;
     }
     invalidate();
   }
-  function updateVisibility(item) {
+  function updateVisibility(item, clipped = $('cutaway').checked) {
     const {mesh, section} = item;
-    const clipped = $('cutaway').checked;
     // Keep complete balls and rivets on the retained half.
     mesh.visible = item.shown && (!clipped || !!section || mesh.position.x < diameter * 1e-8);
     if (section) section.visible = item.shown && clipped;
@@ -308,58 +266,86 @@ export function createRollingViewer() {
   function updatePose() {
     const t = Number($('explode').value) / 100;
     $('explodeValue').value = $('explode').value + '%';
+    // Separate rings first. Window cages release radially, split cages axially.
+    const axial = Math.max(width * 3, diameter * 1.02);
+    const ring = Math.min(t / .4, 1) * axial;
+    const smooth = THREE.MathUtils.smoothstep;
+    const cage = windowTravel ? smooth(t, .7, 1) * axial * .40 : smooth(t, .19, .57) * axial * .46;
+    const radial = windowTravel ? smooth(t, .4, .7) * windowTravel : smooth(t, .57, 1) * diameter * .095;
+    const axialOffsets = {
+      outer_ring: ring, inner_ring: -ring, loose_rib: ring * 1.44,
+      cage, cage_upper: cage, cage_lower: -cage, rivet: cage * .5,
+    };
+    const elements = windowTravel ? -cage * .5 : surfaces.has('cage_upper') ? -cage * .17 : 0;
+    const clipped = $('cutaway').checked;
+    const fade = $('transparent').checked;
+    for (const [id, {material}] of surfaces) {
+      const transparent = fade && isRing(id);
+      material.uniforms.opacity.value = transparent ? (id === 'inner_ring' ? .47 : .23) : 1;
+      material.uniforms.assembled.value = 1 - smooth(t, 0, .4);
+      material.transparent = transparent;
+      material.depthWrite = !transparent;
+    }
     for (const item of items) {
       const {mesh, section, id, role} = item;
-      const [r, z] = explodedOffset(id, role, t, diameter, width, windowTravel);
-      mesh.position.copy(item.base).addScaledVector(item.radial, r);
-      mesh.position.z += z;
+      mesh.position.copy(item.base);
+      if (role === 'rolling_element') {
+        mesh.position.addScaledVector(item.radial, radial);
+        mesh.position.z += elements;
+      } else {
+        if (id === 'rivet') mesh.position.addScaledVector(item.radial, -radial);
+        mesh.position.z += axialOffsets[id] ?? 0;
+      }
       if (section) {
         section.position.copy(mesh.position);
-        mesh.material.clippingPlanes = $('cutaway').checked ? [cut] : [];
+        mesh.material.clippingPlanes = clipped ? [cut] : null;
       }
-      const transparent = $('transparent').checked && isRing(id);
-      mesh.material.opacity = transparent ? (id === 'inner_ring' ? .47 : .23) : 1;
-      if (mesh.material.transparent !== transparent) mesh.material.needsUpdate = true;
-      mesh.material.transparent = transparent;
-      mesh.material.depthWrite = !transparent;
-      updateVisibility(item);
+      updateVisibility(item, clipped);
     }
   }
   function clear() {
-    const geometries = new Set();
-    for (const {mesh, section} of items) {
-      scene.remove(mesh);
-      mesh.material.dispose();
-      geometries.add(mesh.geometry);
-      if (section) {
-        scene.remove(section);
-        for (const child of section.children) {
-          geometries.add(child.geometry);
-          child.material.dispose();
-        }
-      }
-    }
-    for (const g of geometries) g.dispose();
+    if (expand.getAttribute('aria-expanded') === 'true') setExpanded(false);
+    for (const group of tools) group.inert = true;
+    $('transparent').checked = $('cutaway').checked = false;
+    $('explode').value = '0';
+    $('explodeValue').value = '0%';
+    view = 'iso';
+    const resources = new Set();
+    scene.traverse(node => {
+      if (node.isMesh) resources.add(node.geometry).add(node.material);
+    });
+    scene.clear();
+    for (const resource of resources) resource.dispose();
+    surfaces.clear();
+    stage.classList.remove('studio');
     items.length = 0;
-    for (const el of legend.children) el.hidden = true;
     legend.hidden = directions.hidden = true;
     $('modelAxes').setAttribute('hidden', '');
     invalidate();
   }
-  function load(instances, prototypes, parameters) {
-    if (!scene.environment) scene.environment = studioLighting(renderer);
+  async function load(instances, parts, parameters, signal) {
+    // Finish the request locally before publishing any objects to the scene.
+    for (const [id, part] of parts) {
+      const response = await fetch(part.url, {signal, cache: 'no-store'});
+      if (!response.ok) throw Error('STL 下载失败：' + id + ' (HTTP ' + response.status + ')');
+      const bytes = await response.arrayBuffer();
+      signal.throwIfAborted();
+      if (bytes.byteLength > 35_000_000) throw Error('STL 文件过大：' + id);
+      part.geometry = loader.parse(bytes);
+      part.material = surfaceMaterial(id, part.geometry);
+    }
+    surfaces = parts;
     diameter = parameters.outside_d_mm;
     width = parameters.width_mm;
-    for (const [id, geometry] of prototypes) prepareGeometry(id, geometry);
-    const windowCage = prototypes.get('cage');
+    const windowCage = parts.get('cage')?.geometry;
     const element = parameters.roller_d_mm ?? parameters.ball_d_mm;
     windowTravel = windowCage && (parameters.roller_d_mm || parameters.contact_angle_deg)
       ? Math.max(diameter * .095, windowCage.boundingBox.max.x + (element - parameters.pitch_d_mm) / 2 + diameter * .02)
       : 0;
     for (const inst of instances) {
       const {part_id: id, role} = inst;
-      const material = isRing(id) ? new THREE.MeshPhysicalMaterial({vertexColors:true}) : new THREE.MeshStandardMaterial();
-      const mesh = new THREE.Mesh(prototypes.get(id), material);
+      const surface = surfaces.get(id);
+      const mesh = new THREE.Mesh(surface.geometry, surface.material);
       mesh.name = inst.id;
       mesh.rotation.z = THREE.MathUtils.degToRad(inst.rotation_about_z_deg);
       const base = new THREE.Vector3(...inst.translation_mm);
@@ -368,13 +354,11 @@ export function createRollingViewer() {
         ? sectionFace(mesh, Math.max(diameter, width) * 1.1, items.length + 1, hatch) : null;
       scene.add(mesh);
       if (section) scene.add(section);
-      items.push({mesh, section, id, role, base, radial, shown: true});
+      items.push({mesh, section, id, role, surface, base, radial, shown: true});
     }
     legend.hidden = directions.hidden = false;
     $('modelAxes').removeAttribute('hidden');
-    $('transparent').checked = $('cutaway').checked = false;
-    $('explode').value = '0';
-    view = 'iso';
+    for (const group of tools) group.inert = false;
     applyFinish();
     updatePose();
     fit();
@@ -384,7 +368,7 @@ export function createRollingViewer() {
   for (const button of directions.children) {
     button.addEventListener('click', () => { view = button.dataset.view; fit(); });
   }
-  for (const button of document.querySelectorAll('[data-finish]')) {
+  for (const button of finishes) {
     button.addEventListener('click', () => { finish = button.dataset.finish; applyFinish(); });
   }
   $('viewReset').addEventListener('click', () => { view = 'iso'; fit(); });
@@ -411,9 +395,9 @@ export function createRollingViewer() {
   });
   return {clear, load, items, updateVisibility, snapshot: () => ({
     finish, view, projection: camera.type, cutaway: $('cutaway').checked,
-    instances: items.map(({mesh, role, color}) => ({
-      id: mesh.name, role, color, visible: mesh.visible, position: mesh.position.toArray(),
-      triangles: mesh.geometry.attributes.position.count / 3, opacity: mesh.material.opacity,
+    instances: items.map(({mesh, role, surface}) => ({
+      id: mesh.name, role, color: surface.color, visible: mesh.visible, position: mesh.position.toArray(),
+      triangles: mesh.geometry.attributes.position.count / 3, opacity: mesh.material.uniforms.opacity.value,
       rotationZDeg: THREE.MathUtils.radToDeg(mesh.rotation.z),
     })),
   })};

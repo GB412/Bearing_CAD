@@ -10,8 +10,7 @@ export const bearingForms = Object.freeze({
     fields: [...common, ['ball_d_mm','钢球直径',8], ['pitch_d_mm','节圆直径',54],
       ['ball_count','钢球数量',11], ['inner_groove_radius_mm','内沟曲率半径',4.3],
       ['outer_groove_radius_mm','外沟曲率半径',4.5],
-      ['inner_shoulder_d_mm','内圈肩部直径',47.2], ['outer_shoulder_d_mm','外圈肩部直径',60.8]],
-    hasCage: true
+      ['inner_shoulder_d_mm','内圈肩部直径',47.2], ['outer_shoulder_d_mm','外圈肩部直径',60.8]]
   },
   'rolling.cylindrical_roller': {
     label: '单列圆柱滚子轴承',
@@ -26,8 +25,7 @@ export const bearingForms = Object.freeze({
       ['axial_clearance_mm','端部最小要求净距',.4],
       ['rib_width_mm','挡边宽度',2],
       ['inner_rib_tip_d_mm','内挡边顶径',52],
-      ['outer_rib_tip_d_mm','外挡边顶径',56]],
-    hasCage: true
+      ['outer_rib_tip_d_mm','外挡边顶径',56]]
   },
   'rolling.angular_contact_ball': {
     label: '单列角接触球轴承',
@@ -39,8 +37,7 @@ export const bearingForms = Object.freeze({
       ['inner_shoulder_left_d_mm','内圈左肩直径',49],
       ['inner_shoulder_right_d_mm','内圈右肩直径',47],
       ['outer_shoulder_left_d_mm','外圈左肩直径',61],
-      ['outer_shoulder_right_d_mm','外圈右肩直径',59]],
-    hasCage: true
+      ['outer_shoulder_right_d_mm','外圈右肩直径',59]]
   }
 });
 export const cageFields = Object.freeze([
@@ -83,12 +80,6 @@ export const cageChoices = Object.freeze({
   'rolling.deep_groove_ball':['stamping_double_half'],
   'rolling.cylindrical_roller':['cylindrical_window'],
   'rolling.angular_contact_ball':['straight_pocket']
-});
-// Select cages explicitly; the legacy preview cage is no longer offered.
-export const defaultCageEnabled = Object.freeze({
-  'rolling.deep_groove_ball':false,
-  'rolling.cylindrical_roller':false,
-  'rolling.angular_contact_ball':false
 });
 // One UI resource budget shared with contracts.py and api.py.
 // These numbers bound interactive CAD execution, not bearing design standards.
@@ -184,7 +175,6 @@ export function geometryIssues(request){
 export function requestFromFields(values, cage, bearingType='rolling.deep_groove_ball') {
   const form=bearingForms[bearingType];
   if (!form) throw Error('未支持的轴承类型：'+bearingType);
-  if (cage!==null && !form.hasCage) throw Error('当前轴承类型尚无保持架模型');
   const params={};
   for(const [key,, ,options] of form.fields) {
     if (options) {
@@ -267,7 +257,7 @@ export function describeCadError(payload,status){
    '内径、内圈右肩、内圈左肩、节圆、外圈右肩、外圈左肩及外径必须依次增大。请同时调整相关尺寸。'],
   [/^Expected d < inner shoulder < pitch < outer shoulder < D/,
    '尺寸应满足：内径 < 内圈肩部 < 节圆 < 外圈肩部 < 外径。'],
-  [/Raceway cuts through (?:the )?bore|Raceway cuts through bore|Raceway cutter crosses|Raceway cuts through bore or outside envelope/,
+  [/Raceway cuts through (?:the )?bore/,
    '沟道切削区域穿过内孔或外圈外表面，请检查节圆、内外径和沟道曲率。'],
   [/Raceway cutter crosses the axial end face/,
    '沟道切削区域超出轴承宽度，请调整轴向宽度或沟道。'],

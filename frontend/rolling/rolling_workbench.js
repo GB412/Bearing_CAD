@@ -1,14 +1,11 @@
-import {createRollingViewer} from './rolling_viewer.js';
-import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import './rolling_workbench.css';
 import {initDrawingWorkbench} from './rolling_drawing.js';
 import {initAnalysisWorkbench} from './rolling_analysis.js';
 import {deriveRoBASGrooves,deriveRoBASBallCount} from './rolling_robas_geometry.js';
-import {bearingForms, cageForms, cageChoices, defaultCageEnabled, buildAssemblyIndex, validateArtifact, requestFromFields, geometryIssues, scaleGeometryFields, describeCadError, ParameterInputError} from './rolling_manifest.js';
+import {bearingForms, cageForms, cageChoices, buildAssemblyIndex, validateArtifact, requestFromFields, geometryIssues, scaleGeometryFields, describeCadError, ParameterInputError} from './rolling_manifest.js';
 
 const $ = id => document.getElementById(id);
-let fields=bearingForms['rolling.deep_groove_ball'].fields;
-let cages=cageForms.stamping_double_half.fields;
+let fields, cages;
 function renderFields(container, prefix, data) {
  container.replaceChildren();
  for (const [key,label,value,choices] of data) {
@@ -95,8 +92,6 @@ function syncDerivedGrooves(){
   if(field)field.value=String(value);
  }
 }
-renderFields($('parameters'),'param-',fields);
-renderFields($('cageParams'),'cage-',cages);
 let active=null, token=0, controller=null, available=false;
 let confirmedKey=null;
 let drawings, analysis;
@@ -111,33 +106,31 @@ const OPTIMIZERS={
 };
 const ACB_MODEL=/^7[023][0-9]{2,3}$/;
 const ACB_WEIGHTS=['acbSpinWeight','acbAxialStiffnessWeight','acbDynamicLoadWeight'];
-const viewer=createRollingViewer();
+let viewer;
 const partLabels={
- inner_ring:'内圈',outer_ring:'外圈',cage:'保持架',
- cage_upper:'上半笼',cage_lower:'下半笼',loose_rib:'活动挡圈'
+ inner_ring:'内圈',outer_ring:'外圈',cage:'保持架',cage_upper:'上半笼',cage_lower:'下半笼',
+ loose_rib:'活动挡圈',ball:'钢球',roller:'滚子',rivet:'铆钉',
 };
-function partLabel(part){
- const id=part.id;
- if(partLabels[id])return partLabels[id];
- const match=/^(ball|roller|rivet)_(\d+)$/.exec(part.mesh.name);
- if(match)return ({ball:'钢球',roller:'滚子',rivet:'铆钉'}[match[1]])+' '+String(Number(match[2])).padStart(2,'0');
- return ({ball:'钢球',roller:'滚子',rivet:'铆钉'}[id])||part.mesh.name;
+function partLabel({id,mesh}){
+ const name=partLabels[id]??mesh.name;
+ const index=/^(?:ball|roller|rivet)_(\d+)$/.exec(mesh.name);
+ return index?name+' '+String(Number(index[1])).padStart(2,'0'):name;
 }
-const loader=new STLLoader();
 function status(msg,error=false){$('status').textContent=msg;$('status').classList.toggle('error',error);}
 function dispose() {
- viewer.clear();active=null;$('parts').replaceChildren();$('downloads').replaceChildren();
+ viewer?.clear();active=null;$('parts').replaceChildren();$('downloads').replaceChildren();
  $('partCount').textContent='0 个实例';$('quality').textContent='未验证';$('provenance').textContent='正式工程设计和轴承制造校核需进一步审核。';
  $('modelLabel').textContent='尚未生成模型';$('emptyStage').hidden=false;
+ $('noWebGL').hidden=true;
 }
 function presentTree(){
- $('parts').replaceChildren();$('partCount').textContent=viewer.items.length+' 个实例';
+ $('partCount').textContent=viewer.items.length+' 个实例';
  for(const part of viewer.items){
   const label=document.createElement('label');label.className='partrow';
   const check=document.createElement('input');check.type='checkbox';check.checked=true;check.setAttribute('aria-label','显示 '+part.mesh.name);
   check.addEventListener('change',()=>{part.shown=check.checked;viewer.updateVisibility(part);});
   const color=document.createElement('span');
-  color.className='swatch';color.style.backgroundColor=part.color;part.swatch=color;
+  color.className='swatch';color.style.backgroundColor=part.surface.color;part.swatch=color;
   color.setAttribute('aria-hidden','true');
   const name=document.createElement('span');name.className='part-name';name.textContent=partLabel(part);
   const code=document.createElement('small');code.className='part-code';code.textContent=part.mesh.name;
@@ -176,27 +169,19 @@ function paintIssues(issues){
  }
 }
 function showDraftIssues(){
- try{
-  const draft=rawDraft();
-  const request=requestFromFields(draft.values,draft.cage,selectedType());
-  const issues=geometryIssues(request);
-  paintIssues(issues);
-  return issues;
- }catch(error){
-  const issue={fieldPath:error.fieldPath??'',message:error.message};
-  paintIssues([issue]);
-  return [issue];
- }
+ try{paintIssues(geometryIssues(getParams()));}
+ catch(error){paintIssues([{fieldPath:error.fieldPath??'',message:error.message}]);}
 }
 function canGenerate(){return available&&supportedTypes.has(selectedType());}
-function updateStampingActions(){
- const activeCage=selectedType()==='rolling.deep_groove_ball'&&
-  $('cageEnabled').checked&&$('cageKind').value==='stamping_double_half';
+function updateCageControls(){
+ const enabled=$('cageEnabled').checked;
+ $('cageOptions').hidden=!enabled;
+ const activeCage=enabled&&$('cageKind').value==='stamping_double_half';
  $('robasStampingActions').hidden=!activeCage;
  $('applyRoBASStamping').disabled=!available||!activeCage;
 }
 function updateAvailability(){
- updateStampingActions();
+ updateCageControls();
  for(const [kind,opt] of Object.entries(OPTIMIZERS))
   $(kind+'OptimizationPanel').hidden=selectedType()!==opt.type;
  updateOptimizationButtons();
@@ -253,20 +238,16 @@ function configureCageKind(reset=false){
  }
  cages=cageForms[picker.value].fields;
  renderFields($('cageParams'),'cage-',cages);
- $('cageOptions').hidden=!$('cageEnabled').checked;
- updateStampingActions();
+ updateCageControls();
 }
-function configureForm(){
+function resetFields(){
  fields=bearingForms[selectedType()].fields;
  $('explicitBallGeometry').checked=false;
  $('explicitBallGeometryControl').hidden=selectedType()==='rolling.cylindrical_roller';
  renderFields($('parameters'),'param-',fields);
- $('cageEnabled').checked=defaultCageEnabled[selectedType()];
+ $('cageEnabled').checked=false;
  configureCageKind(true);
  $('scaleTarget').value=$('param-bore_d_mm').value;
- invalidatePreview('已切换轴承类型，请重新生成真实 CAD 模型');
- showDraftIssues();
- updateAvailability();
 }
 function getParams(){
  const draft=rawDraft();
@@ -531,8 +512,7 @@ function renderOptimizationCandidates(reply,snapshot,version,kind){
     if(nextCage&&$('cageKind').value!==nextCage.kind){
      $('cageKind').value=nextCage.kind;
      configureCageKind();
-    }
-    $('cageOptions').hidden=!nextCage;
+    }else updateCageControls();
     if(nextCage)for(const [key] of cages)$('cage-'+key).value=String(nextCage[key]);
     $('scaleTarget').value=String(design.parameters.bore_d_mm);
     invalidatePreview('已确认优化候选，请重新生成二维或三维模型');
@@ -653,26 +633,39 @@ async function applyRoBASStamping(){
          ' mm。尚需确认型号匹配与工艺尺寸，非制造批准。');
  }catch(error){
   if(requestToken===token)status('RoBAS 冲压保持架预填失败：'+error.message,true);
- }finally{updateStampingActions();}
+ }finally{updateCageControls();}
 }
-async function loadArtifacts(result, sequence, parameters){
+async function loadArtifacts(result, signal, parameters){
  const {manifest,file_urls}=validateArtifact(result);
  const instances=buildAssemblyIndex(manifest);
- const templates=new Map();
- const ids=new Set(instances.map(p=>p.part_id));
- for(const id of ids){
+ const parts=new Map();
+ for(const {part_id:id,role} of instances){
+  if(parts.has(id))continue;
   const url=file_urls[id+'.stl'];
   if(!url)throw Error('缺少 '+id+' 对应的 STL 文件');
-  const response=await fetch(url,{signal:controller.signal,cache:'no-store'});
-  if(!response.ok)throw Error('STL 下载失败：'+id+' (HTTP '+response.status+')');
-  const bytes=await response.arrayBuffer();
-  if(bytes.byteLength>35_000_000)throw Error('STL 文件过大：'+id);
-  templates.set(id,loader.parse(bytes));
-  if(sequence!==token)throw Error('请求已失效');
+  parts.set(id,{role,url});
  }
- dispose();
- viewer.load(instances,templates,parameters);
- active={manifest,instances};$('emptyStage').hidden=true;$('quality').textContent='CAD 几何已检查';
+ // Drawing-only sessions need neither Three.js nor a WebGL context.
+ if(!viewer){
+  const gl=$('modelCanvas').getContext('webgl2',{antialias:true,alpha:true,stencil:true});
+  if(gl){
+   const {createRollingViewer}=await import('./rolling_viewer.js');
+   signal.throwIfAborted();
+   viewer=createRollingViewer(gl);
+  }
+ }
+ if(viewer){
+  await viewer.load(instances,parts,parameters,signal);
+  signal.throwIfAborted();
+  presentTree();
+  status('CAD 模型已加载：'+instances.length+' 个独立装配实例');
+ }else{
+  $('noWebGL').hidden=false;
+  status('CAD 已生成，可在导出文件中下载。当前浏览器无法显示三维预览。');
+ }
+ $('emptyStage').hidden=true;
+ active={hash:manifest.request_hash};
+ $('quality').textContent='CAD 几何已检查';
  $('modelLabel').textContent='零件原型 '+manifest.parts.length+' · 装配实例 '+instances.length+' · 轴向 Z · 单位 mm';
  const sourceHash=appliedSizingEvidence?.source_files?.['BallDB.csv'];
  const sourceParts=[];
@@ -685,24 +678,17 @@ async function loadArtifacts(result, sequence, parameters){
   ?'参数来源（本会话）：'+sourceParts.join(' + ')
   :'参数来源：显式输入/几何测试预设';
  $('provenance').textContent='完整度：'+manifest.completeness+' · SHA256: '+manifest.request_hash.slice(0,20)+'… · '+sourceNote+' · 非制造批准';
- $('downloads').replaceChildren();
  for(const [name,url] of Object.entries(file_urls)){
   const link=document.createElement('a');link.textContent=name;link.href=url;link.download=name;
   $('downloads').append(link);
  }
- presentTree();status('CAD 模型已加载：'+instances.length+' 个独立装配实例');
 }
 async function generate(){
  if(!canGenerate())return;
  controller?.abort();controller=new AbortController();const version=++token;
  $('generate').disabled=true;dispose();analysis.syncDesign();drawings.updateVersion();status('提交 CAD 请求…');
  try{
-  const data=getParams();
-  const problems=geometryIssues(data);
-  if(problems.length){
-   paintIssues(problems);
-   throw new ParameterInputError(problems[0].message,problems[0].fieldPath);
-  }
+  const data=checkedDesign();
   const response=await fetch('/api/v2/cad/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:controller.signal});
   const reply=await response.json();
   if(!response.ok){
@@ -715,11 +701,11 @@ async function generate(){
   const result=await fetch(reply.manifest_url,{signal:controller.signal});
   if(!result.ok)throw Error('成果清单无法读取');
   const payload=await result.json();if(version!==token)return;
-  await loadArtifacts(payload,version,data.parameters);
+  await loadArtifacts(payload,controller.signal,data.parameters);
   if(version!==token)return;
   const snapshotUrl=payload.file_urls['design_snapshot.json'];
   if(/^[a-f0-9]{32}$/.test(reply.job_id??'')&&payload.job_id===reply.job_id&&
-     reply.request_hash===active.manifest.request_hash&&
+     reply.request_hash===active.hash&&
      snapshotUrl===`/api/v2/cad/artifacts/${reply.job_id}/files/design_snapshot.json`){
    active.analysisEvidence={jobId:reply.job_id, hash:reply.request_hash, snapshotUrl, key:JSON.stringify(data)};
   }
@@ -737,12 +723,8 @@ $('applyRoBASGeometry').addEventListener('click',applyRoBASGeometry);
 $('applyRoBASStamping').addEventListener('click',applyRoBASStamping);
 for(const [kind,opt] of Object.entries(OPTIMIZERS))
  $(opt.button).addEventListener('click',()=>runOptimization(kind));
-$('editCRBOptimizationContext').addEventListener('click',()=>{
- $('workspace2dTab').click();
-});
-$('editOptimizationContext').addEventListener('click',()=>{
- $('workspace2dTab').click();
-});
+for(const id of ['editCRBOptimizationContext','editOptimizationContext'])
+ $(id).addEventListener('click',()=>$('workspace2dTab').click());
 $('acbModel').value=$('drawingModel').value;
 $('acbModel').addEventListener('input',()=>{
  const shared=$('drawingModel');
@@ -759,6 +741,7 @@ for(const id of ['drawingModel','drawingAccuracy','drawingClearance',
  });
 }
 $('robasStampingModel').addEventListener('input',()=>invalidatePreview('RoBAS 保持架型号已更改，请重新生成 CAD'));
+resetFields();
 drawings=initDrawingWorkbench(getParams,()=>active?.analysisEvidence?.hash);
 analysis=initAnalysisWorkbench({
  getType:selectedType,
@@ -767,18 +750,15 @@ analysis=initAnalysisWorkbench({
  getCad:()=>active?.analysisEvidence,
 });
 $('confirmDesign').addEventListener('click',()=>{
- try{confirmDesign();showDraftIssues();}
- catch(error){status('不能确认设计：'+error.message,true);showDraftIssues();}
+ try{confirmDesign();}
+ catch(error){status('不能确认设计：'+error.message,true);}
+ showDraftIssues();
 });
 $('explicitBallGeometry').addEventListener('change',()=>{
  syncDerivedGeometry();invalidatePreview();showDraftIssues();
 });
 $('resetParams').addEventListener('click',()=>{
- $('explicitBallGeometry').checked=false;
- renderFields($('parameters'),'param-',fields);
- $('cageEnabled').checked=defaultCageEnabled[selectedType()];
- configureCageKind(true);
- $('scaleTarget').value=$('param-bore_d_mm').value;
+ resetFields();
  invalidatePreview('已恢复当前轴承类型的几何测试参数；请重新生成 CAD');
  showDraftIssues();
 });
@@ -796,8 +776,7 @@ $('scaleApply').addEventListener('click',()=>{
  }catch(error){status('比例调整未应用：'+error.message,true);}
 });
 $('cageEnabled').addEventListener('change',()=>{
- $('cageOptions').hidden=!$('cageEnabled').checked;
- updateStampingActions();
+ updateCageControls();
  invalidatePreview('保持架设置已更改，请重新生成 CAD');
  showDraftIssues();
 });
@@ -806,7 +785,12 @@ $('cageKind').addEventListener('change',()=>{
  invalidatePreview('保持架结构已更改，请重新生成 CAD');
  showDraftIssues();
 });
-$('bearingType').addEventListener('change',configureForm);
+$('bearingType').addEventListener('change',()=>{
+ resetFields();
+ invalidatePreview('已切换轴承类型，请重新生成真实 CAD 模型');
+ showDraftIssues();
+ updateAvailability();
+});
 showDraftIssues();
 (async()=>{try{
  const response=await fetch('/api/v2/cad/status');
@@ -827,4 +811,4 @@ showDraftIssues();
  }
  $('generate').disabled=!canGenerate();
 })();
-window.rollingViewerSnapshot=()=>({...viewer.snapshot(),requestHash:active?.manifest.request_hash??null});
+window.rollingViewerSnapshot=()=>({...(viewer?.snapshot()??{instances:[]}),requestHash:active?.hash??null});

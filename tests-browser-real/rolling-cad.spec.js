@@ -4,6 +4,7 @@ import {test,expect} from '@playwright/test';
 test('browser, real CAD API, STEP and STL complete all migrated cage assemblies',async({page},info)=>{
  const errors=[];
  page.on('pageerror',error=>errors.push(error.message));
+ page.on('console',m=>{if(m.type()==='error' && /THREE|GLSL|shader/i.test(m.text()))errors.push(m.text());});
  await page.goto('/rolling.html');
  await expect(page.locator('#connection')).toContainText('在线');
  await expect(page.locator('#generate')).toBeEnabled();
